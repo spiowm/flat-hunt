@@ -72,7 +72,6 @@ def load_config():
         # gemini-3.7-flash — найновіша Flash (13.08.2026); у tier 1 це
         # 1K RPM / 2M TPM / 10K RPD, тобто з великим запасом під наші ~10 на добу
         "model": os.environ.get("GEMINI_MODEL", "gemini-3.7-flash"),
-        "model_heavy": os.environ.get("GEMINI_MODEL_HEAVY", "gemini-3.1-pro"),
     }
     return cfg
 

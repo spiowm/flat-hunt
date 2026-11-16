@@ -6,14 +6,16 @@
 - **LLM step (Gemini):** extracts facts that exist only in free text: whether utilities are included, agency fee, deposit, pets, generator. Runs once per listing and is cached.
 - **Scoring:** real first-year cost per person, walking minutes from road distance (OSRM), scam-risk flags (seller account age, bait listings), duplicates by address and photo, dead-link check before sending.
 - **Delivery:** Telegram with per-recipient filters and reply buttons.
-- **Running:** on a VPS (Docker) with SQLite as the working store. MongoDB sync keeps the VPS and a laptop from sending the same flat twice.
+- **Running:** on a VPS (Docker) with SQLite as the working store. MongoDB sync kept the VPS and a laptop from sending the same flat twice.
 - **Tests:** 64 regression tests for bugs that actually reached production.
 
-Stack: Python, SQLite, MongoDB, Gemini API, OSRM, Nominatim, Telegram Bot API, Docker. Built for personal use, within each source's rate limits. The rest of this README is in Ukrainian.
+Stack: Python, SQLite, MongoDB, Gemini API, OSRM, Nominatim, Telegram Bot API, Docker. Built for personal use, within each source's rate limits.
+
+**Status:** used during an apartment search in August 2026. It found the flat I ended up renting, and the collector is no longer running. The rest of this README is in Ukrainian.
 
 ---
 
-Пошук квартири у Львові в радіусі від церкви св. Анни (вул. Ярослава Мудрого).
+Пошук квартири у Львові в радіусі від церкви св. Анни.
 
 ## Швидкий старт
 
@@ -26,7 +28,7 @@ uv run flat-hunt collect --seed --force    # позначити бекленг �
 uv run flat-hunt collect                   # далі — лише нове, з пушем у Telegram
 ```
 
-Ще команди: `stats`, `sync`, `chatid`, `test`, `watch`.
+Ще команди: `stats`, `doctor`, `sync`, `chatid`, `test`, `watch`.
 
 ## Як воно влаштоване
 
@@ -237,7 +239,7 @@ OLX і через ЛУН. Відбиток за адресою тут не ря�
 Кожен прохід пише знімок ціни. З цього виходять два сигнали в картці:
 падіння ціни (власник поступливий, є з чим торгуватись, +5 балів) і
 скільки днів оголошення висить (30+ днів — мінус 8 балів: ринок його
-вже подивився й не взяв). Зараз 51 зі 174 висить понад місяць.
+вже подивився й не взяв). У серпні 2026 таких була майже третина.
 
 ### Кнопки в Telegram
 
@@ -322,7 +324,7 @@ OLX і через ЛУН. Відбиток за адресою тут не ря�
 
    Саме тут вони й мають жити — у git вони не потрапляють ніколи.
 4. Том `flat-hunt-data` створиться сам, база переживає передеплої.
-5. Deploy. У логах має бути `watch: інтервал 600 с`.
+5. Deploy. У логах має бути `watch: interval 600s`.
 
 Перший запуск після деплою варто зробити з `--seed`, інакше прилетить
 уся наявна база одразу:
