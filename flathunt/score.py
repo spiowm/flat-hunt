@@ -72,13 +72,12 @@ def reject_reason(ad, cfg):
         return f"too far: {dist} km"
 
     rooms = ad.get("rooms") or 0
-    if rooms >= cfg["require_separate_layout_from_rooms"]:
-        # Прохідна кімната більше не дискваліфікує. Вона незручна для
-        # життя по окремих кімнатах, але це привід подивитись уважніше,
-        # а не викинути: через цей відсів у топ не потрапила квартира
-        # за двадцять одну хвилину від Анни, а таких там одиниці.
-        if any(w in text for w in SOLO_ONLY):
-            return "single occupant only"
+    # Прохідна кімната більше не дискваліфікує. Вона незручна для
+    # життя по окремих кімнатах, але це привід подивитись уважніше,
+    # а не викинути: через цей відсів у топ не потрапила квартира
+    # за двадцять одну хвилину від Анни, а таких там одиниці.
+    if rooms >= cfg["require_separate_layout_from_rooms"] and any(w in text for w in SOLO_ONLY):
+        return "single occupant only"
 
     if rooms == 1 and any(w in text for w in SOLO_ONLY) and (ad.get("people") or 1) > 1:
         return "single occupant only"
@@ -167,11 +166,8 @@ def score(ad, cfg):
     pts = 0
     text = _text(ad)
 
-    if ad.get("street_conf") == "район":
-        # бал як за невідому адресу, а не як за точну далеку
-        tier = "unknown"
-    else:
-        tier = tier_of(ad, cfg)
+    # бал як за невідому адресу, а не як за точну далеку
+    tier = "unknown" if ad.get("street_conf") == "район" else tier_of(ad, cfg)
     pts += {"ideal": 40, "good": 30, "far": 15}.get(
         tier, 12 if "центр" in text else 6)
 

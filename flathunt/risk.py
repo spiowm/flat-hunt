@@ -4,7 +4,7 @@
 має бути видно, на що дивитись перед тим, як переказувати завдаток.
 """
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 YOUNG_ACCOUNT_DAYS = 120       # «акаунту лише кілька місяців»
 VERY_YOUNG_ACCOUNT_DAYS = 30
@@ -31,8 +31,8 @@ def _age_days(created):
     except ValueError:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - dt).days
+        dt = dt.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - dt).days
 
 
 def flags(ad, median_price_per_m2=None):

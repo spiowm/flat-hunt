@@ -4,6 +4,7 @@
 опис, параметри, поверх, планування, фото, isBusiness, createdTime.
 Тому одна сторінка = 40 повних оголошень, окремо кожне тягнути не треба.
 """
+import contextlib
 import json
 import re
 import time
@@ -66,10 +67,8 @@ def fetch_state(url, user_agent, timeout=30):
     if not m:
         raise RuntimeError(f"не знайдено __PRERENDERED_STATE__ у {url}")
     payload = json.loads(m.group(1))
-    try:
+    with contextlib.suppress(Exception):
         payload = urllib.parse.unquote(payload)
-    except Exception:
-        pass
     return json.loads(payload)
 
 

@@ -7,6 +7,7 @@ MarkdownV2 вимагає екранувати півтора десятка с�
 """
 import html
 import re
+from datetime import UTC, datetime
 
 import requests
 
@@ -42,14 +43,13 @@ def _human_age(iso):
     """«11 років», «3 міс.», «14 днів» — щоб вік читався одразу."""
     if not iso:
         return None
-    from datetime import datetime, timezone
     try:
         dt = datetime.fromisoformat(str(iso))
     except ValueError:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    days = (datetime.now(timezone.utc) - dt).days
+        dt = dt.replace(tzinfo=UTC)
+    days = (datetime.now(UTC) - dt).days
     if days < 31:
         return f"{days} дн."
     if days < 365:

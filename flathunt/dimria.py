@@ -56,7 +56,7 @@ CURRENCY_UAH = 3
 LVIV_STATE_ID = 5
 LVIV_CITY_ID = 5
 
-STREET_PREFIX = re.compile(r"^(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s+", re.I)
+STREET_PREFIX = re.compile(r"^(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s+", re.IGNORECASE)
 
 
 def _session():

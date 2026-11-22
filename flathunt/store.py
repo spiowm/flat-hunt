@@ -2,7 +2,7 @@
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import budget
@@ -109,7 +109,7 @@ CLEARABLE = {"rejected", "risk_level", "risk_flags", "dup_of", "price_drop",
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def connect(path=DB_PATH):
@@ -163,7 +163,7 @@ def upsert(conn, ad):
 
     is_new = conn.execute("SELECT 1 FROM ads WHERE id = ?", (ad["id"],)).fetchone() is None
     if is_new:
-        cols = ["id"] + present
+        cols = ["id", *present]
         marks = ", ".join("?" for _ in cols)
         conn.execute(
             f"INSERT INTO ads ({', '.join(cols)}, first_seen, last_seen) VALUES ({marks}, ?, ?)",
@@ -202,7 +202,7 @@ def mark_missing(conn, search_key, ads, threshold=2):
     conn.execute(
         f"""UPDATE ads SET misses = ifnull(misses, 0) + 1
             WHERE search_key = ? AND source IN ({src}) AND id NOT IN ({marks})""",
-        [search_key] + sources + list(seen_ids),
+        [search_key, *sources, *seen_ids],
     )
     # Зникнення живе в окремій колонці misses, а не в rejected. Перша
     # версія писала його саме туди — і крок переоцінки, який щопроходу
@@ -211,7 +211,7 @@ def mark_missing(conn, search_key, ads, threshold=2):
     return conn.execute(
         f"""SELECT count(*) FROM ads WHERE search_key = ? AND source IN ({src})
             AND ifnull(misses, 0) >= ?""",
-        [search_key] + sources + [threshold],
+        [search_key, *sources, threshold],
     ).fetchone()[0]
 
 
@@ -292,7 +292,7 @@ def merge_from_duplicate(conn, canonical_id, dup_id):
     if not updates:
         return 0
     sets = ", ".join(f"{k} = ?" for k in updates)
-    conn.execute(f"UPDATE ads SET {sets} WHERE id = ?", list(updates.values()) + [canonical_id])
+    conn.execute(f"UPDATE ads SET {sets} WHERE id = ?", [*updates.values(), canonical_id])
     return 1
 
 
@@ -396,7 +396,8 @@ def pending_for(conn, recipient, default_min_score):
                                WHERE n.ad_id = a.id AND n.chat_id = ?)
                AND a.score >= ?"""
     if keys:
-        sql += " AND a.search_key IN (%s)" % ",".join("?" for _ in keys)
+        key_marks = ",".join("?" for _ in keys)
+        sql += f" AND a.search_key IN ({key_marks})"
         params += list(keys)
 
     walk_cap = recipient.get("max_walk_min")
@@ -464,7 +465,6 @@ def refresh_market_signals(conn):
 
 def market_signals(conn, ad_id, first_seen):
     """Сигнали з історії: падіння ціни й скільки висить."""
-    from datetime import datetime, timezone
     rows = conn.execute(
         "SELECT price, ts FROM price_history WHERE ad_id = ? ORDER BY ts", (ad_id,)
     ).fetchall()
@@ -478,8 +478,8 @@ def market_signals(conn, ad_id, first_seen):
         try:
             seen = datetime.fromisoformat(first_seen)
             if seen.tzinfo is None:
-                seen = seen.replace(tzinfo=timezone.utc)
-            days = (datetime.now(timezone.utc) - seen).days
+                seen = seen.replace(tzinfo=UTC)
+            days = (datetime.now(UTC) - seen).days
         except ValueError:
             pass
     return drop, days

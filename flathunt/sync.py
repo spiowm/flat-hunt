@@ -8,6 +8,7 @@ Mongo тримає спільну копію, щоб збирач на VPS і б
 Якщо Mongo недоступна, синхронізація мовчки пропускається — збирач
 не має падати через це.
 """
+import contextlib
 import os
 from pathlib import Path
 
@@ -191,11 +192,9 @@ def pull(conn, cli):
             payload["source"] = "olx"
         if not payload.get("ext_id"):
             payload["ext_id"] = str(ad_id).split(":")[-1]
-        try:
+        with contextlib.suppress(Exception):
             store.upsert(conn, payload)
             restored += 1
-        except Exception:
-            continue
     if restored:
         conn.commit()
     merged_ads += restored

@@ -32,3 +32,16 @@ packages = ["flathunt"]
 
 [tool.ruff]
 line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+# Explicit rule set, so results do not depend on the ruff version's defaults
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "RUF", "BLE", "DTZ", "FURB", "EXE", "S110", "S112"]
+ignore = [
+    # A failing source or request must not stop the whole collection pass
+    "BLE001",
+    # Long lines are mostly the Gemini prompt, which must stay verbatim
+    "E501",
+    # Ukrainian text is expected: listings, matched keywords and the LLM prompt
+    "RUF001", "RUF002", "RUF003",
+]

@@ -13,6 +13,7 @@ is unnecessary here because the data arrives structured.
 Listings live in the Next.js streaming payload (self.__next_f), not in
 plain HTML, so the page has to be reassembled before parsing.
 """
+import contextlib
 import json
 import re
 import time
@@ -96,10 +97,8 @@ def _cards_from_html(html):
                     j += 1
                     break
             j += 1
-        try:
+        with contextlib.suppress(json.JSONDecodeError):
             out.extend(json.loads(payload[start:j]))
-        except json.JSONDecodeError:
-            pass
         pos = j
     return out
 
@@ -111,7 +110,7 @@ def fetch_page(session, page, path=None):
     return _cards_from_html(html)
 
 
-STREET_SUFFIX = re.compile(r"\s+(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s*$", re.I)
+STREET_SUFFIX = re.compile(r"\s+(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s*$", re.IGNORECASE)
 
 
 # У карток, що прийшли з OLX, header — це заголовок оголошення, а не
@@ -148,7 +147,7 @@ def _price_uah(card):
     if not value:
         return None
     cur = (card.get("currency") or "uah").lower()
-    return int(round(float(value) * rates().get(cur, 1.0)))
+    return round(float(value) * rates().get(cur, 1.0))
 
 
 def _commission(card):

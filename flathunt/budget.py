@@ -11,7 +11,7 @@ spent. Every request is recorded before it is made — a crashed request
 still counted against the quota on their side.
 """
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 # uid потрібен для синхронізації: локальний запуск і VPS ділять один
 # ключ, і в Mongo їхні витрати мають скластися, а не перезаписати одна
@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS api_spend_lookup ON api_spend(service, ts);
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _month_start(now=None):

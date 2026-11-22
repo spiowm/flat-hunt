@@ -52,7 +52,7 @@ def distance(a, b):
     """Скільки біт відрізняється. До 6 — практично те саме фото."""
     if not a or not b:
         return 64
-    return bin(int(a, 16) ^ int(b, 16)).count("1")
+    return (int(a, 16) ^ int(b, 16)).bit_count()
 
 
 SAME = 6

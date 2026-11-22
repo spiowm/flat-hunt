@@ -5,6 +5,8 @@ a missed flat or a wrong recommendation. They are written against the
 failure, not against the happy path.
 """
 
+from datetime import UTC, datetime
+
 import pytest
 
 from flathunt import geo, llm, lun, score, store
@@ -182,8 +184,7 @@ def test_removed_search_config_is_rejected(cfg):
 
 
 def test_fresh_seller_account_is_rejected(cfg):
-    from datetime import datetime, timezone
-    ad = base_ad(user_created=datetime.now(timezone.utc).isoformat())
+    ad = base_ad(user_created=datetime.now(UTC).isoformat())
     assert "too fresh" in (score.reject_reason(ad, cfg) or "")
 
 
@@ -443,7 +444,7 @@ def test_collector_stops_at_the_wallet_limit(conn, cfg, monkeypatch):
     monkeypatch.setattr(dimria, "fetch_one",
                         lambda s, k, w, rid: (w.take(), calls.append(rid), RIA_ITEM)[2])
 
-    ads, live = dimria.collect(cfg["searches"], cfg, conn)
+    _ads, live = dimria.collect(cfg["searches"], cfg, conn)
     assert len(calls) == 3, f"витрачено рівно ліміт, а не більше: {calls}"
     assert live, "живі ідентифікатори з успішного пошуку лишаються"
 

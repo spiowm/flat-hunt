@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """flat-hunt — пошук квартири у Львові біля церкви св. Анни.
 
   python3 run.py collect          один прохід: зібрати, оцінити, надіслати нове
@@ -92,7 +91,7 @@ def cmd_collect(args):
               "running without shared state")
 
     if not args.force:
-        hour = datetime.now().hour
+        hour = datetime.now().astimezone().hour
         lo, hi = cfg["collector"]["active_hours"]
         if not (lo <= hour < hi):
             print(f"outside active hours {lo}:00-{hi}:00, skipping")
@@ -110,7 +109,7 @@ def cmd_collect(args):
 
     # Повний обхід ЛУНа — раз на годину; лише після нього список
     # оголошень повний настільки, щоб судити про зникнення.
-    deep = datetime.now().minute < 10
+    deep = datetime.now().astimezone().minute < 10
     try:
         # Повний обхід ЛУНа — це пʼятдесят запитів і три хвилини, тож
         # раз на годину. Решту проходів вистачає перших сторінок: нове
@@ -319,8 +318,9 @@ def cmd_collect(args):
         conn.execute("UPDATE ads SET dist_km = ?, walk_min = ?, walk_km = ? WHERE id = ?",
                      (round(dist, 2), walk[0] if walk else None, walk[1] if walk else None, row["id"]))
     if stale:
-        for row in conn.execute("SELECT * FROM ads WHERE id IN (%s)" %
-                                ",".join("?" for _ in stale), [r["id"] for r in stale]).fetchall():
+        ids = ",".join("?" for _ in stale)
+        for row in conn.execute(f"SELECT * FROM ads WHERE id IN ({ids})",
+                                [r["id"] for r in stale]).fetchall():
             ad = dict(row)
             score.evaluate(ad, cfg)
             conn.execute("UPDATE ads SET score=?, rejected=?, tier=? WHERE id=?",
@@ -350,7 +350,7 @@ def cmd_collect(args):
             print(f"mongo unreachable, skipping sync: {exc}")
 
     print(f"total: fetched {total_fetched}, new {total_new}, sent {total_sent} "
-          f"[{datetime.now():%H:%M:%S}]")
+          f"[{datetime.now().astimezone():%H:%M:%S}]")
 
 
 def recipients(cfg):
@@ -499,7 +499,7 @@ def cmd_watch(args):
         # Без мітки часу неможливо зрозуміти, чому оголошення дійшло
         # за двадцять хвилин замість десяти: чи то прохід затягнувся,
         # чи то OLX показав його в видачі не одразу
-        print(f"\n--- pass {datetime.now():%H:%M:%S} ---", flush=True)
+        print(f"\n--- pass {datetime.now().astimezone():%H:%M:%S} ---", flush=True)
         try:
             cmd_collect(argparse.Namespace(
                 quiet=args.quiet, force=args.force, seed=False, llm_limit=args.llm_limit))
