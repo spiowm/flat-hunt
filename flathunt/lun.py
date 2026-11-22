@@ -1,9 +1,9 @@
-"""ЛУН as a source.
+"""LUN as a source.
 
 The most valuable source of the three. LUN aggregates other sites, and
-roughly seventy percent of its inventory comes from rieltor.ua, which we
-do not watch at all — that is why listings visible on LUN were missing
-from our lists.
+roughly seventy percent of its inventory comes from rieltor.ua, which is
+not watched directly at all — that is why listings visible on LUN were
+missing from the lists.
 
 Its cards also carry what OLX hides: exact coordinates, a house number,
 the seller phone, an owner flag, the commission rate and a price history.
@@ -24,15 +24,15 @@ from . import net
 
 BASE = "https://lun.ua/uk/rent/lviv/flats"
 
-# Шляхи за кімнатністю. Змішаний список довелося б гортати вдвічі
-# довше заради того самого: за окремими шляхами лежить 358 однокімнатних
-# і 355 двокімнатних, і жоден не вичерпується за пʼятнадцять сторінок.
+# Paths per room count. A mixed list would take twice as long to page
+# through for the same result: the separate paths hold 358 one-room and
+# 355 two-room flats, and neither runs out within fifteen pages.
 ROOM_PATH = {1: "flats-odnokimnatni", 2: "flats-dvokimnatni", 3: "flats-trykimnatni"}
 NBU_RATES = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json"
 IMAGE_CDN = "https://market-images.lunstatic.net/lun-ua/720/960/images/{}.webp"
 
-# ЛУН класифікує кожне фото за приміщенням. Це прямо відповідає на
-# питання «а чому кухню не сфоткали»: видно, чого в оголошенні немає.
+# LUN classifies every photo by room. This directly answers "why is there
+# no photo of the kitchen": it shows what the listing is missing.
 ROOM_WORD = {"kitchen": "кухня", "bathroom": "санвузол", "living": "вітальня",
              "bedroom": "спальня", "room": "кімната", "hall": "коридор", "hallway": "коридор",
              "corridor": "коридор", "balcony": "балкон", "plan": "план", "layout": "план",
@@ -41,7 +41,7 @@ ROOM_WORD = {"kitchen": "кухня", "bathroom": "санвузол", "living": 
 
 
 def photo_rooms(card):
-    """Які приміщення показані на фото — і, за різницею, яких немає."""
+    """Which rooms the photos show, and by difference, which are missing."""
     cats = [i.get("category") for i in (card.get("images") or []) if isinstance(i, dict)]
     seen = []
     for c in cats:
@@ -58,7 +58,7 @@ def _session():
 
 
 def rates():
-    """Курси НБУ. Ціни на ЛУНі бувають у доларах і євро."""
+    """NBU exchange rates. Prices on LUN can be in dollars and euros."""
     if len(_rates) > 1:
         return _rates
     try:
@@ -68,14 +68,14 @@ def rates():
             if code in ("usd", "eur"):
                 _rates[code] = float(row["rate"])
     except Exception:
-        # Без курсу краще взяти грубу оцінку, ніж загубити оголошення
+        # Without a rate, a rough estimate is better than losing the listing
         _rates.setdefault("usd", 42.0)
         _rates.setdefault("eur", 46.0)
     return _rates
 
 
 def _cards_from_html(html):
-    """Збирає потоковий payload Next.js і дістає з нього масиви карток."""
+    """Reassemble the Next.js streaming payload and pull the card arrays out of it."""
     chunks = re.findall(r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)', html)
     if not chunks:
         return []
@@ -113,15 +113,15 @@ def fetch_page(session, page, path=None):
 STREET_SUFFIX = re.compile(r"\s+(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s*$", re.IGNORECASE)
 
 
-# У карток, що прийшли з OLX, header — це заголовок оголошення, а не
-# адреса: «Вільна 2 кімнатна квартира». Тому адресою вважаємо лише те,
-# що на неї схоже, інакше в поле вулиці потрапляє назва оголошення.
+# For cards that came from OLX, header is the listing title, not an
+# address: "Вільна 2 кімнатна квартира". So only what looks like an address
+# is treated as one, otherwise the listing title ends up in the street field.
 def _street(card):
-    """«Варшавська вул., 201-А» -> («Варшавська, 201-А», точність).
+    """"Варшавська вул., 201-А" -> ("Варшавська, 201-А", precision).
 
-    Приймаємо лише власний формат ЛУНа, де перша частина закінчується
-    типом вулиці. Усе інше — це заголовок оголошення з іншого сайту,
-    і назва квартири в полі адреси зіпсувала б дедуплікацію.
+    Only LUN's own format is accepted, where the first part ends with the
+    street type. Anything else is a listing title from another site, and a
+    flat title in the address field would break deduplication.
     """
     header = (card.get("header") or "").strip()
     parts = [p.strip() for p in header.split(",")]
@@ -191,12 +191,12 @@ def normalize(card, search):
         "house_type": card.get("houseTypeName"),
         "city": "Львів",
         "district": (card.get("geo") or "").split(",")[-3].strip() if (card.get("geo") or "").count(",") >= 3 else None,
-        # Адреса й координати приходять готовими — геокодувати не треба
+        # Address and coordinates arrive ready, no geocoding needed
         "street": street,
         "street_conf": conf,
         "lat": lat,
         "lon": lon,
-        # Точка самого будинку, а не здогад із тексту
+        # The point of the building itself, not a guess from the text
         "coords_from_source": True,
         "is_business": 0 if card.get("isOwner") else 1,
         "commission": _commission(card),
@@ -206,7 +206,7 @@ def normalize(card, search):
         "photos": len(card.get("images") or []),
         "photo_url": _first_image(card),
         "photo_rooms": ", ".join(photo_rooms(card)) or None,
-        # Тут модель не потрібна: усе, що вона витягала з тексту, вже є полями
+        # No model needed here: everything it extracted from text is already in fields
         "llm_done": 1,
     }
 
@@ -220,11 +220,11 @@ def _matches(ad, search):
 
 
 def collect(searches, cfg, max_pages=25, delay=None):
-    """Прохід по ЛУНу окремо для кожної потрібної кімнатності.
+    """A LUN pass, separately for each needed room count.
 
-    Гортаємо до вичерпання, а не до фіксованого ліміту: сторінка, яка
-    не дала жодного нового оголошення, і є кінцем списку. Ліміт лишається
-    лише запобіжником від нескінченного циклу.
+    Paging continues until exhausted, not up to a fixed limit: a page that
+    gave no new listing is the end of the list. The limit remains only as
+    a safeguard against an endless loop.
     """
     session = _session()
     delay = cfg["collector"]["delay_between_requests"] if delay is None else delay

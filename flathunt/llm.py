@@ -1,12 +1,13 @@
-"""Розбір опису оголошення моделлю Gemini.
+"""Parsing listing descriptions with the Gemini model.
 
-Структуровані параметри OLX не містять найважливішого для рішення:
-чи входить комуналка в ціну, який депозит, скільки бере агенція,
-чи можна з твариною, чи є генератор. Усе це живе у вільному тексті.
+OLX structured parameters lack what matters most for the decision:
+whether utilities are included in the price, the deposit, the agency fee,
+whether pets are allowed, whether there is a generator. All of that lives
+in free text.
 
-Модель викликається один раз на оголошення, результат зберігається,
-тож ~10 нових на добу коштують копійки. Якщо ключа немає — модуль
-мовчки нічого не робить, решта конвеєра працює як раніше.
+The model is called once per listing and the result is stored, so ~10 new
+listings a day cost pennies. Without a key the module silently does
+nothing, and the rest of the pipeline works as before.
 """
 import json
 
@@ -52,7 +53,7 @@ def enabled(cfg):
 
 
 def analyse(cfg, title, description, is_business=None):
-    """Повертає dict за схемою або None, якщо не вдалось."""
+    """Return a dict matching the schema, or None on failure."""
     key = cfg["llm"]["gemini_key"]
     model = cfg["llm"]["model"]
     body = {
@@ -61,11 +62,10 @@ def analyse(cfg, title, description, is_business=None):
             "responseMimeType": "application/json",
             "responseSchema": SCHEMA,
             "temperature": 0,
-            # Витяг фактів із короткого опису не потребує міркувань, а
-            # рахуються вони як вихідні токени за найвищою ставкою: без
-            # цього рядка кожен виклик витрачав від трьохсот до семисот
-            # токенів думання і коштував вчетверо дорожче за той самий
-            # результат.
+            # Extracting facts from a short description needs no reasoning,
+            # and thinking is billed as output tokens at the highest rate:
+            # without this line every call spent three to seven hundred
+            # thinking tokens and cost four times more for the same result.
             "thinkingConfig": {"thinkingLevel": "low"},
         },
     }
@@ -81,10 +81,10 @@ def analyse(cfg, title, description, is_business=None):
         return None
 
 
-# Підтвердження в тексті для кожного твердження. Модель схильна
-# підставляти правдоподібне замість «невідомо» — дешева особливо, — а
-# вигадана «комісія: немає» одразу занижує розрахунок вартості й додає
-# балів. Тому кожне твердження мусить мати опору в самому описі.
+# Evidence in the text for every claim. The model tends to fill in
+# something plausible instead of "невідомо" (unknown), especially a cheap
+# one, and an invented "commission: none" immediately lowers the cost
+# estimate and adds points. So every claim must be backed by the description itself.
 EVIDENCE = {
     ("commission", "немає"): ("без комісі", "без комиссии", "комісії нема", "безкомісійн",
                                "без посередник", "від власника", "власник здає"),
@@ -101,11 +101,11 @@ EVIDENCE = {
 
 
 def _grounded(data, text, is_business=None):
-    """Викидає твердження, яких немає на що сперти в тексті.
+    """Drop claims that have nothing in the text to back them.
 
-    Опора — не лише слова опису. Якщо оголошення подав власник, а не
-    агенція, «комісії немає» це обґрунтований висновок, а не вигадка:
-    власники комісії не беруть.
+    Support is not only the words of the description. If the listing was
+    posted by an owner rather than an agency, "no commission" is a sound
+    conclusion, not an invention: owners do not charge a commission.
     """
     low = (text or "").lower()
     dropped = []
@@ -131,11 +131,11 @@ def _clean(value):
 
 
 def apply_to(ad, data):
-    """Розкладає відповідь моделі по полях оголошення."""
+    """Spread the model's answer over the listing fields."""
     if not data:
         return ad
 
-    # Вулиця — тільки якщо регекс не впорався; він точніший там, де спрацював
+    # Street only if the regex failed; it is more precise where it worked
     if not ad.get("street"):
         street = _clean(data.get("street"))
         if street:
@@ -163,8 +163,8 @@ def apply_to(ad, data):
     ad["restrictions"] = "; ".join(limits) or None
 
     ad["_utilities_estimate"] = data.get("utilities_estimate") or 0
-    # Раніше це писалось у поле з підкресленням, яке upsert відкидає,
-    # тож висновок моделі про роздільність кімнат губився щоразу.
+    # This used to be written to an underscored field, which upsert drops,
+    # so the model's verdict on separate rooms was lost every time.
     verdict = data.get("separate_rooms")
     ad["separate_rooms"] = verdict if verdict in ("так", "ні") else None
     ad["llm_done"] = 1
@@ -172,7 +172,7 @@ def apply_to(ad, data):
 
 
 def enrich_pending(conn, cfg, limit=40):
-    """Проганяє через модель усе, що ще не розбиралось."""
+    """Run everything not yet parsed through the model."""
     if not enabled(cfg):
         return 0, 0
 
@@ -193,9 +193,9 @@ def enrich_pending(conn, cfg, limit=40):
         apply_to(ad, data)
         if ad.get("street") and not row["street"]:
             found_street += 1
-        # Нова адреса знецінює все, що з неї виводилось. Без цього запис
-        # має точність «модель+буд», а координати лишаються від центру
-        # району, і крок уточнення такий рядок навіть не помічає.
+        # A new address invalidates everything derived from it. Without this
+        # the record has "модель+буд" precision while the coordinates stay at
+        # the district centre, and the refinement step does not even notice such a row.
         street_changed = bool(ad.get("street")) and ad.get("street") != row["street"]
         conn.execute(
             """UPDATE ads SET street = ?, street_conf = coalesce(?, street_conf),

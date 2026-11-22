@@ -1,19 +1,19 @@
-"""Ознаки можливого шахрайства.
+"""Signs of possible fraud.
 
-Нічого не відсіює — тільки маркує. Рішення за людиною, але у картці
-має бути видно, на що дивитись перед тим, як переказувати завдаток.
+Nothing is rejected here, only flagged. The decision is up to the person,
+but the card must show what to look at before transferring a deposit.
 """
 import re
 from datetime import UTC, datetime
 
-YOUNG_ACCOUNT_DAYS = 120       # «акаунту лише кілька місяців»
+YOUNG_ACCOUNT_DAYS = 120       # "the account is only a few months old"
 VERY_YOUNG_ACCOUNT_DAYS = 30
 
-# Класика оренди: ціна суттєво нижча за ринок + гроші наперед.
-# Слова про бронювання самі по собі нічого не означають — «вільна,
-# готова до бронювання та перегляду» це звичайне запрошення дивитись.
-# Тому потрібен грошовий контекст поруч, інакше найкраща знахідка дня
-# отримує лячне попередження ні за що.
+# The rental classic: a price well below the market plus money up front.
+# Words about booking mean nothing on their own: "вільна, готова до
+# бронювання та перегляду" (available, ready to book and view) is an
+# ordinary invitation to come and look. So money context is needed nearby,
+# otherwise the best find of the day gets a scary warning for nothing.
 PREPAY = ("завдаток", "передоплат", "предоплат", "аванс наперед",
           "закріпити за собою", "перерахувати на карт", "перекажіть",
           "оплата за бронь", "за бронювання", "внести бронь")
@@ -36,15 +36,15 @@ def _age_days(created):
 
 
 def flags(ad, median_price_per_m2=None):
-    """Повертає список коротких міток ризику."""
+    """Return a list of short risk labels."""
     out = []
     text = f"{ad.get('title') or ''} {ad.get('description') or ''}".lower()
 
     age = _age_days(ad.get("user_created"))
     if age is not None:
         if age < VERY_YOUNG_ACCOUNT_DAYS:
-            # Акаунт молодший за місяць — сам по собі важкий сигнал.
-            # Справжній власник зазвичай має акаунт, старший за оголошення.
+            # An account younger than a month is a heavy signal on its own.
+            # A real owner usually has an account older than the listing.
             out.append(f"акаунту лише {age} дн.")
         elif age < YOUNG_ACCOUNT_DAYS:
             out.append(f"акаунту {age // 30 or 1} міс.")
@@ -56,7 +56,7 @@ def flags(ad, median_price_per_m2=None):
     if any(w in text for w in URGENCY):
         out.append("тисне терміновістю")
 
-    # Занадто хороша ціна — головна принада в орендному скамі
+    # A too-good price is the main bait in a rental scam
     if median_price_per_m2 and ad.get("price") and ad.get("area"):
         own = ad["price"] / ad["area"]
         if own < median_price_per_m2 * 0.6:
@@ -65,7 +65,7 @@ def flags(ad, median_price_per_m2=None):
     if not ad.get("photos"):
         out.append("без фото")
 
-    # Телефон у тексті замість кнопки OLX — обхід модерації
+    # A phone number in the text instead of the OLX button bypasses moderation
     if re.search(r"\+?38?0\d{2}[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}", text):
         out.append("телефон у тексті")
 
@@ -73,12 +73,12 @@ def flags(ad, median_price_per_m2=None):
 
 
 def corpus_flags(conn):
-    """Ознаки, які видно лише на всій вибірці, а не в окремому оголошенні.
+    """Signs visible only across the whole set, not in a single listing.
 
-    Головна з них: свіжий акаунт із кількома оголошеннями. Власник, який
-    щойно зареєструвався, виставляє одну квартиру. Кілька за день з
-    акаунта віком у добу — це або новий посередник, або схема, і в обох
-    випадках варто дивитись уважніше.
+    The main one: a fresh account with several listings. An owner who has
+    just registered posts one flat. Several in a day from a day-old account
+    is either a new middleman or a scheme, and in both cases worth a closer
+    look.
     """
     rows = conn.execute(
         """SELECT user_id, count(*) n, min(user_created) created
@@ -110,11 +110,11 @@ def corpus_flags(conn):
 
 
 def level(flag_list):
-    """Загальний рівень: чим більше збігів, тим підозріліше."""
+    """Overall level: the more matches, the more suspicious."""
     if not flag_list:
         return None
     heavy = {"просить передоплату", "не показує особисто", "ціна нижча за ринок на 40%+"}
-    # Свіжий акаунт більше не «низький»: саме так виглядає збір контактів
+    # A fresh account is no longer "low": this is exactly what contact harvesting looks like
     fresh = any(f.startswith("акаунту лише") or "і вже" in f for f in flag_list)
     if fresh or len(set(flag_list) & heavy) >= 2 or len(flag_list) >= 3:
         return "high"

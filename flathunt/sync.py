@@ -1,12 +1,12 @@
-"""Спільний стан у MongoDB.
+"""Shared state in MongoDB.
 
-SQLite лишається робочим сховищем — швидким, локальним, без мережі.
-Mongo тримає спільну копію, щоб збирач на VPS і будь-який локальний
-запуск бачили одне й те саме: головне, щоб позначка «вже надіслано»
-не загубилась і ти не отримав ту саму квартиру двічі.
+SQLite stays the working store: fast, local, no network. Mongo holds a
+shared copy so that the collector on the VPS and any local run see the
+same thing. Above all, the "already sent" mark must not get lost, so the
+same flat is never received twice.
 
-Якщо Mongo недоступна, синхронізація мовчки пропускається — збирач
-не має падати через це.
+If Mongo is unreachable, sync is silently skipped: the collector must
+not crash because of it.
 """
 import contextlib
 import os
@@ -18,10 +18,10 @@ DB_NAME = "flat_hunt"
 
 
 def load_env_uri():
-    """Дістає URI з оточення, за потреби прочитавши .env самостійно.
+    """Get the URI from the environment, reading .env directly if needed.
 
-    Без цього будь-який виклик у обхід cli.load_config — а саме так
-    робитимуть локальні аналізатори — мовчки лишався без підключення.
+    Without this, any call that bypasses cli.load_config (which is exactly
+    what local analysis scripts do) silently ended up without a connection.
     """
     uri = os.environ.get("MONGODB_URI")
     if uri:
@@ -37,7 +37,7 @@ def load_env_uri():
 
 
 def configured():
-    """Чи взагалі просили синхронізацію."""
+    """Whether sync was requested at all."""
     return bool(load_env_uri())
 
 
@@ -47,12 +47,12 @@ LAST_ERROR = {"message": None}
 def client(uri=None):
     uri = uri or load_env_uri()
     if not uri:
-        LAST_ERROR["message"] = "MONGODB_URI порожній"
+        LAST_ERROR["message"] = "MONGODB_URI is empty"
         return None
     try:
         from pymongo import MongoClient
     except ImportError:
-        LAST_ERROR["message"] = "пакет pymongo не встановлений"
+        LAST_ERROR["message"] = "pymongo package is not installed"
         return None
     try:
         cli = MongoClient(uri, serverSelectionTimeoutMS=8000, connectTimeoutMS=8000)
@@ -60,47 +60,47 @@ def client(uri=None):
         LAST_ERROR["message"] = None
         return cli
     except Exception as exc:
-        # Мовчазне None тут коштувало години здогадок: користувач бачив
-        # «Mongo недоступна» й не мав жодної підказки, чи це адреса,
-        # чи пароль, чи фаєрвол Atlas.
+        # A silent None here cost hours of guessing: the user saw "Mongo is
+        # unreachable" with no hint whether it was the address, the password
+        # or the Atlas firewall.
         LAST_ERROR["message"] = f"{type(exc).__name__}: {str(exc)[:300]}"
         return None
 
 
 def diagnose(uri=None):
-    """Що саме не так із підключенням. Нічого секретного не друкує."""
+    """What exactly is wrong with the connection. Prints nothing secret."""
     import re as _re
 
     raw = uri or load_env_uri()
     out = []
     if not raw:
-        return ["MONGODB_URI не заданий або порожній"]
+        return ["MONGODB_URI is not set or empty"]
 
-    out.append(f"довжина рядка: {len(raw)}")
+    out.append(f"string length: {len(raw)}")
     if raw != raw.strip():
-        out.append("УВАГА: на початку або в кінці є пробіли")
+        out.append("WARNING: leading or trailing whitespace")
     if raw[0] in "\"'" or raw[-1] in "\"'":
-        out.append("УВАГА: рядок узятий у лапки — Coolify передає їх як частину значення")
+        out.append("WARNING: the string is quoted, Coolify passes the quotes as part of the value")
     if not raw.startswith(("mongodb://", "mongodb+srv://")):
-        out.append(f"УВАГА: починається не зі схеми mongodb, а з {raw[:12]!r}")
+        out.append(f"WARNING: does not start with a mongodb scheme but with {raw[:12]!r}")
     if "$" in raw:
-        out.append("УВАГА: у рядку є $ — docker compose тлумачить його як змінну, "
-                   "у compose-файлі його треба подвоїти як $$")
+        out.append("WARNING: the string contains $, docker compose treats it as a variable, "
+                   "in the compose file it must be doubled as $$")
     if raw.count("@") != 1:
-        out.append(f"УВАГА: символів @ рівно {raw.count('@')}, має бути один — "
-                   "спецсимволи в паролі треба закодувати відсотками")
+        out.append(f"WARNING: found {raw.count('@')} @ characters, there must be exactly one; "
+                   "special characters in the password must be percent-encoded")
     host = _re.sub(r"^mongodb(\+srv)?://[^@]*@", "", raw).split("/")[0].split("?")[0]
-    out.append(f"хост: {host}")
+    out.append(f"host: {host}")
     if "&" in raw and "?" not in raw:
-        out.append("УВАГА: є & без ?, схоже рядок обрізаний")
+        out.append("WARNING: & without ?, the string looks truncated")
 
     client(raw)
-    out.append("результат зʼєднання: " + (LAST_ERROR["message"] or "успішно"))
+    out.append("connection result: " + (LAST_ERROR["message"] or "ok"))
     return out
 
 
 def push(conn, cli):
-    """Виливає локальний стан у Mongo."""
+    """Push local state to Mongo."""
     from pymongo import UpdateOne
 
     db = cli[DB_NAME]
@@ -117,10 +117,10 @@ def push(conn, cli):
             ordered=False,
         )
 
-    # Витрати квоти зовнішніх API. Ключ DIM.RIA один на всі машини,
-    # тож локальний запуск і VPS мусять бачити витрати одне одного —
-    # інакше кожен вважає, що має повний ліміт, і разом вони його
-    # перевищують удвічі, а ключ блокують.
+    # External API quota spending. There is one DIM.RIA key for all machines,
+    # so a local run and the VPS must see each other's spending; otherwise
+    # each thinks it has the full allowance, together they exceed it twice
+    # over, and the key gets blocked.
     spend = [dict(r) for r in conn.execute("SELECT * FROM api_spend")]
     if spend:
         db.api_spend.bulk_write(
@@ -129,9 +129,9 @@ def push(conn, cli):
             ordered=False,
         )
 
-    # Саме ця таблиця, а не колонка ads.notified, вирішує, чи піде
-    # картка ще раз. Розсилка персональна, тож ключ — пара
-    # оголошення й chat_id.
+    # This table, not the ads.notified column, decides whether a card
+    # goes out again. Delivery is per recipient, so the key is the
+    # listing and chat_id pair.
     sent = [dict(r) for r in conn.execute("SELECT * FROM notifications")]
     if sent:
         db.notifications.bulk_write(
@@ -144,16 +144,16 @@ def push(conn, cli):
 
 
 def pull(conn, cli):
-    """Забирає з Mongo те, чого немає локально.
+    """Pull from Mongo what is missing locally.
 
-    Позначки розсилки об'єднуються: якщо картка вже пішла комусь
-    із будь-якої машини, вдруге вона не піде.
+    Delivery marks are merged: if a card has already gone to someone
+    from any machine, it will not go a second time.
     """
     db = cli[DB_NAME]
     merged_ads = merged_geo = 0
 
-    # Головне, що треба забрати: кому вже пішла яка картка. Без цього
-    # другий запуск на іншій машині надішле все вдруге.
+    # The main thing to pull: which card has already gone to whom. Without
+    # it a second run on another machine sends everything again.
     have_sent = {
         (r["ad_id"], r["chat_id"])
         for r in conn.execute("SELECT ad_id, chat_id FROM notifications")
@@ -164,7 +164,7 @@ def pull(conn, cli):
             store.mark_sent(conn, pair[0], pair[1])
             merged_ads += 1
 
-    # Чужі витрати квоти — інакше друга машина почне місяць з нуля
+    # Other machines' quota spending, otherwise the second machine starts the month from zero
     have_spend = {r["uid"] for r in conn.execute("SELECT uid FROM api_spend")}
     fresh = [(d["_id"], d.get("service"), d.get("ts"))
              for d in db.api_spend.find({}, {"service": 1, "ts": 1})
@@ -174,10 +174,11 @@ def pull(conn, cli):
             "INSERT OR IGNORE INTO api_spend (uid, service, ts) VALUES (?, ?, ?)", fresh)
         conn.commit()
 
-    # Оголошення теж треба забрати, інакше свіжий контейнер після
-    # деплою починає з порожньої бази: наново скрейпить, наново ганяє
-    # модель по сотні описів і кілька хвилин відповідає «нічого немає».
-    # Наявні локально не чіпаємо — їх оновить сам збирач.
+    # Listings must be pulled too, otherwise a fresh container after a
+    # deploy starts with an empty database: it scrapes again, runs the model
+    # over a hundred descriptions again and answers "nothing found" for a few
+    # minutes. Listings already present locally are left alone, the collector
+    # updates them itself.
     known = {r["id"] for r in conn.execute("SELECT id FROM ads")}
     cols = store.columns(conn)
     restored = 0
@@ -211,5 +212,5 @@ def pull(conn, cli):
 
 
 def full_ads(cli):
-    """Усі оголошення з Mongo — для локальних аналізаторів."""
+    """All listings from Mongo, for local analysis scripts."""
     return list(cli[DB_NAME].ads.find())

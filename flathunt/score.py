@@ -1,26 +1,26 @@
-"""Жорсткі відсіви та оцінка оголошення (0–100)."""
+"""Hard rejection rules and listing score (0–100)."""
 
 from . import layout, risk
 
 GOOD_RENOVATION = ("євроремонт", "дизайнерськ", "авторськ", "після ремонту", "новий ремонт")
 OK_RENOVATION = ("житловий стан", "косметичний")
 WALKTHROUGH = ("прохідн", "суміжн", "смежн")
-# Студія — це відкрите планування без окремих кімнат. Для спільної
-# оренди, де кожен має свою кімнату, це майже завжди мимо. Але термін
-# уживають вільно («квартира-студія» часто означає просто кухню-вітальню),
-# тому не відсіюємо, а помітно знижуємо бал і пишемо в картку.
+# A studio is an open plan without separate rooms. For a shared rental
+# where everyone has their own room, it is almost always a miss. But the
+# term is used loosely ("квартира-студія" often just means a kitchen-living
+# room), so it is not rejected: the score drops noticeably and the card says so.
 STUDIO = ("студія", "студіо", "-студія", "студийн", "відкрите планування")
 SOLO_ONLY = ("для однієї особи", "для 1 особи", "для одної особи", "тільки для дівчин",
              "тільки дівчатам", "для дівчини", "лише для дівчат")
-# Троє братів — не сім'я з дітьми. Такі оголошення відпадають одразу,
-# інакше на них марнується дзвінок.
+# Three brothers are not a family with children. Such listings are dropped
+# right away, otherwise a phone call is wasted on them.
 FAMILY_ONLY = ("тільки сімейні пари", "лише сімейні пари", "тільки сімейним",
                "лише сімейним", "сімейні пари з дітьми", "тільки для сім'ї",
                "лише для сім'ї", "тільки сім'ям", "для сімейної пари")
 
-# «розглядають пару 1-особу» — двоє братів це не пара і не одна особа.
-# Формулювань багато, і кожне наступне я знаходив уже після того, як
-# воно з'їдало дзвінок.
+# "розглядають пару 1-особу" (a couple or one person considered): two
+# brothers are neither a couple nor one person. There are many wordings,
+# and each new one was found only after it had already cost a phone call.
 COUPLE_OR_SOLO = ("пару 1-особу", "пару або 1 особу", "пара або одна особа",
                   "пару чи одну особу", "для пари або однієї особи",
                   "розглядають пару", "тільки пара", "лише пара",
@@ -32,13 +32,13 @@ def _text(ad):
 
 
 def reject_reason(ad, cfg):
-    """Повертає причину відсіву або None."""
+    """Return the rejection reason or None."""
     text = _text(ad)
 
-    # Звірка з поточним конфігом. Без неї база тримає оголошення,
-    # зібрані за старими критеріями: у списку однокімнатних до
-    # дванадцяти тисяч висіли варіанти по чотирнадцять, а трикімнатні
-    # лишались живими після того, як конфігурацію прибрали.
+    # Check against the current config. Without it the database keeps
+    # listings collected under old criteria: the list of one-room flats up
+    # to twelve thousand held fourteen-thousand options, and three-room
+    # flats stayed alive after their config was removed.
     search = next((s for s in cfg["searches"] if s["key"] == ad.get("search_key")), None)
     if search is None:
         return "search config disabled"
@@ -59,9 +59,9 @@ def reject_reason(ad, cfg):
 
     walk = ad.get("walk_min")
     conf = ad.get("street_conf")
-    # Точка за центром району нічого не доводить: Личаківський тягнеться
-    # і на десять хвилин від Анни, і на годину. Така оцінка лише довідкова
-    # й на відсів впливати не може.
+    # A district-centre point proves nothing: Lychakivskyi stretches from
+    # ten minutes to an hour away from St. Anne's. Such an estimate is for
+    # reference only and cannot affect rejection.
     if walk is not None and conf != "район":
         exact = conf in ("вул+буд", "модель+буд")
         cap = cfg["walk_tiers"]["ok"] if exact else cfg["walk_tiers"].get("ok_street_only", 90)
@@ -72,10 +72,10 @@ def reject_reason(ad, cfg):
         return f"too far: {dist} km"
 
     rooms = ad.get("rooms") or 0
-    # Прохідна кімната більше не дискваліфікує. Вона незручна для
-    # життя по окремих кімнатах, але це привід подивитись уважніше,
-    # а не викинути: через цей відсів у топ не потрапила квартира
-    # за двадцять одну хвилину від Анни, а таких там одиниці.
+    # A walk-through room no longer disqualifies. It is inconvenient for
+    # living in separate rooms, but it is a reason to look closer, not to
+    # discard: this rule kept a flat twenty-one minutes from St. Anne's out
+    # of the top, and there are only a handful of those.
     if rooms >= cfg["require_separate_layout_from_rooms"] and any(w in text for w in SOLO_ONLY):
         return "single occupant only"
 
@@ -99,7 +99,7 @@ def reject_reason(ad, cfg):
     if cap and (ad.get("days_listed") or 0) > cap:
         return f"listed {ad['days_listed']} days — bait, not housing"
 
-    # Те, що витягла модель з опису: гуртожиток квартирою не є
+    # What the model extracted from the description: a dormitory is not a flat
     haystack = f"{text} {(ad.get('restrictions') or '').lower()}"
     for bad in cfg.get("exclude_llm") or []:
         if bad.lower() in haystack:
@@ -109,10 +109,11 @@ def reject_reason(ad, cfg):
 
 
 def real_cost(ad, cfg):
-    """Скільки це насправді коштує на особу щомісяця в перший рік.
+    """What it really costs per person per month in the first year.
 
-    Оголошення «17 500 все включено» і «17 500 + комуналка + комісія»
-    у списку виглядають однаково, хоча різниця відчутна.
+    Listings "17 500 все включено" (all inclusive) and "17 500 + комуналка +
+    комісія" (plus utilities and fee) look the same in a list, although the
+    difference is noticeable.
     """
     price = ad.get("price")
     if not price:
@@ -123,20 +124,20 @@ def real_cost(ad, cfg):
         table = cfg.get("utilities_estimate") or {}
         total += float(table.get(ad.get("rooms") or 1, 2000))
 
-    # комісія розкидана на рік
+    # Agent fee spread over a year
     commission = ad.get("commission")
     if commission == "повна":
         total += price / 12
     elif commission == "половина":
         total += price / 24
     elif commission is None and ad.get("is_business"):
-        total += price / 24      # агенція без явної згадки: припускаємо пів ставки
+        total += price / 24      # agency without an explicit mention: assume half a month
 
     return round(total / max(1, ad.get("people") or 1))
 
 
 def tier_of(ad, cfg):
-    """Тір за хвилинами ходьби, а якщо маршруту немає — за прямою лінією."""
+    """Tier by walking minutes, or by straight-line distance if there is no route."""
     walk = ad.get("walk_min")
     if walk is not None:
         t = cfg["walk_tiers"]
@@ -162,16 +163,16 @@ def tier_of(ad, cfg):
 
 
 def score(ad, cfg):
-    """0–100. Головні ваги: відстань і ціна на особу."""
+    """0–100. The main weights are distance and price per person."""
     pts = 0
     text = _text(ad)
 
-    # бал як за невідому адресу, а не як за точну далеку
+    # Score as for an unknown address, not as for a precise distant one
     tier = "unknown" if ad.get("street_conf") == "район" else tier_of(ad, cfg)
     pts += {"ideal": 40, "good": 30, "far": 15}.get(
         tier, 12 if "центр" in text else 6)
 
-    # ціна на особу відносно верхньої межі вилки
+    # Price per person relative to the upper bound of the range
     search = next((s for s in cfg["searches"] if s["key"] == ad.get("search_key")), None)
     if search and ad.get("price"):
         per_person = ad["price"] / max(1, ad.get("people") or 1)
@@ -213,9 +214,9 @@ def score(ad, cfg):
     if (ad.get("rooms") or 0) >= 2 and any(w in text for w in STUDIO):
         pts -= 12
 
-    # Планування. Для трикімнатної це головне питання: сенс у ній лише
-    # тоді, коли кімнати ізольовані. Здогад за площею карається легше
-    # за доведену прохідність — він усе-таки здогад.
+    # Layout. For a three-room flat this is the main question: it only makes
+    # sense when the rooms are isolated. A guess from the area is penalised
+    # less than a confirmed walk-through layout, since it is still a guess.
     verdict = layout.status(ad, cfg)
     if verdict == layout.NO:
         pts -= 20
@@ -224,14 +225,14 @@ def score(ad, cfg):
     elif verdict == layout.YES and (ad.get("rooms") or 0) >= 3:
         pts += 8
 
-    # Довго висить — ринок його вже подивився й не взяв
+    # Listed for a long time: the market has already seen it and passed
     days = ad.get("days_listed") or 0
     if days >= 30:
         pts -= 8
     elif days >= 14:
         pts -= 4
     if (ad.get("price_drop") or 0) > 0:
-        pts += 5      # власник готовий рухатись у ціні
+        pts += 5      # the owner is willing to move on price
 
     haystack = f"{text} {(ad.get('restrictions') or '').lower()}"
     for phrase, penalty in (cfg.get("penalise_llm") or {}).items():
@@ -242,7 +243,7 @@ def score(ad, cfg):
 
 
 def evaluate(ad, cfg, median_ppm=None):
-    """Проставляє rejected / tier / score / ознаки ризику."""
+    """Set rejected / tier / score / risk flags."""
     ad["rejected"] = reject_reason(ad, cfg)
     ad["tier"] = tier_of(ad, cfg)
     ad["score"] = 0 if ad["rejected"] else score(ad, cfg)
@@ -264,7 +265,7 @@ def evaluate(ad, cfg, median_ppm=None):
     marks = risk.flags(ad, median_ppm)
     ad["risk_flags"] = "; ".join(marks) or None
     ad["risk_level"] = risk.level(marks)
-    # Підозріле не відсіюємо — рішення за людиною, але вниз списку опускаємо
+    # Suspicious listings are not rejected, the person decides, but they move down the list
     if ad["risk_level"] == "high":
         ad["score"] = max(0, ad["score"] - 20)
     elif ad["risk_level"] == "medium":

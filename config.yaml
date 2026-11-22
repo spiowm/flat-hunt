@@ -1,27 +1,27 @@
-# Точка відліку: церква святої Анни, вул. Т. Шевченка, Львів
+# Anchor point: St. Anne's Church, Shevchenka St., Lviv
 anchor:
   lat: 49.8431
   lon: 24.0149
   name: "церква св. Анни"
 
-# Тіри відстані. Основні — хвилини ходьби, бо саме вони важать.
-# Пряма лінія лишається запасним варіантом, коли маршрут не порахувався.
+# Distance tiers. Walking minutes are primary, because that is what matters.
+# Straight-line distance stays as a fallback when no route was computed.
 walk_tiers:
   ideal: 20
   good: 35
-  ok: 55         # далі — відсів, якщо відомий номер будинку
-  # Без номера будинку довга вулиця непізнавана: «вул. Шевченка»
-  # тягнеться сім кілометрів від центру до Рясного, і ми беремо одну
-  # точку. Проґавити хорошу квартиру дорожче, ніж глянути зайву картку,
-  # тому без номера відсіваємо лише те, що далеко за будь-яких припущень.
+  ok: 55         # beyond this: rejected, if the house number is known
+  # Without a house number a long street is ambiguous: "вул. Шевченка"
+  # runs seven kilometres from the centre to Riasne, and only one point is
+  # taken. Missing a good flat costs more than looking at an extra card,
+  # so without a number only what is far under any assumption is rejected.
   ok_street_only: 90
 tiers:
   ideal: 1.5
   good: 2.5
   ok: 4.0
 
-# Пошукові конфігурації. price_max задано так, щоб ціна НА ОСОБУ
-# лишалась у межах ~11 тис. грн: 1к/1 особа, 2к/2 особи, 3к/3 особи.
+# Search configs. price_max is set so that the price PER PERSON stays
+# within ~11k UAH: 1 room/1 person, 2 rooms/2 people, 3 rooms/3 people.
 searches:
   - key: r1
     rooms: odnokomnatnye
@@ -42,7 +42,7 @@ searches:
     price_min: 19000
     price_max: 30000
 
-# Жорсткі відсіви за районом/місцевістю (підрядок у назві району або тексті)
+# Hard rejection by district/locality (substring of the district name or text)
 exclude_areas:
   - Сихівський
   - Сихів
@@ -56,91 +56,93 @@ exclude_areas:
   - Малехів
   - Винники
 
-# Жорсткі відсіви за текстом
+# Hard rejection by text
 exclude_text:
   - подобово
   - погодинно
   - подобова
   - посуточно
 
-# Для 2-3 кімнат: жити по кімнатах, тож прохідні не годяться
+# For 2-3 rooms: living in separate rooms, so walk-through layouts do not fit
 require_separate_layout_from_rooms: 2
 
-# Планування. Коли про нього не сказано нічого, для трикімнатної лишається
-# метраж. Поріг виміряний на 126 оголошеннях OLX із відомим плануванням:
-# до 65 м² прохідних 57-60%, від 65 м² роздільних 79-88%. Це стара
-# хрущовка проти пізнішої забудови. Для двокімнатних такої залежності
-# немає, тому здогад робиться лише для трикімнатних.
+# Layout. When nothing is said about it, a three-room flat is left with its
+# floor area. The threshold was measured on 126 OLX listings with a known
+# layout: under 65 m² 57-60% are walk-through, from 65 m² 79-88% are
+# separate. That is an old Khrushchev-era block versus later construction.
+# Two-room flats show no such dependency, so the guess is made only for
+# three-room flats.
 layout:
   small_three_room_m2: 65
 
-# Знайдено моделлю в описах — те, чого немає в жодному структурованому полі
+# Found by the model in descriptions: things no structured field has
 exclude_llm:
-  - гуртожит        # це не квартира
+  - гуртожит        # not a flat
   - общежит
 
-# Сильно псує варіант, але не дискваліфікує
+# Badly hurts a listing, but does not disqualify it
 penalise_llm:
   пічне опалення: 15
   ванна в кухні: 10
   без гарячої води: 12
 
-# Оголошення, яке підіймають у топ понад рік, — це не житло,
-# а приманка для збору контактів
+# A listing bumped to the top for over a year is not housing
+# but bait for harvesting contacts
 max_days_listed: 365
 
-# Вік акаунта продавця. Свіжий акаунт — найдешевший і найнадійніший
-# сигнал схеми зі збором контактів: справжній власник зазвичай має
-# акаунт, старший за оголошення.
+# Seller account age. A fresh account is the cheapest and most reliable
+# signal of a contact-harvesting scheme: a real owner usually has an
+# account older than the listing.
 account_age:
-  reject_below_days: 3      # молодше — не показуємо взагалі
+  reject_below_days: 3      # younger: never shown
   high_risk_below_days: 30
   warn_below_days: 120
 
-# Орієнтовна комуналка на місяць, якщо не входить у ціну (середнє по році)
+# Estimated monthly utilities if not included in the price (yearly average)
 utilities_estimate:
   1: 1800
   2: 2400
   3: 3000
 
-# DIM.RIA. Безкоштовний ключ дає 1000 запитів на МІСЯЦЬ і 30 на годину,
-# тож це джерело живе за власним годинником, а не за загальним циклом
-# збору: на десятихвилинному кроці одні лише пошукові запити з'їли б
-# місячну норму за три доби, і ключ заблокували б у першу ж годину.
+# DIM.RIA. The free key allows 1000 requests a MONTH and 30 an hour, so
+# this source runs on its own clock rather than the general collection
+# loop: at a ten-minute step the search requests alone would eat the
+# monthly allowance in three days, and the key would be blocked within
+# the first hour.
 #
-# Вартість проходу: один запит на діапазон (пошук вертає самі
-# ідентифікатори) плюс по одному на КОЖНЕ ще не бачене оголошення.
-# Вже відомі не перезапитуються ніколи — квартира не переїжджає.
+# Cost of a pass: one request per range (search returns bare ids) plus
+# one for EACH listing not seen yet. Known listings are never requested
+# again: a flat does not move.
 dimria:
   enabled: true
-  every_hours: 6          # чотири проходи на добу
-  monthly_cap: 900        # запас до їхньої тисячі
-  hourly_cap: 25          # запас до їхніх тридцяти
-  per_pass_details: 20    # стеля на нові оголошення за один прохід
+  every_hours: 6          # four passes a day
+  monthly_cap: 900        # margin below their thousand
+  hourly_cap: 25          # margin below their thirty
+  per_pass_details: 20    # cap on new listings per pass
   delay: 1.5
 
 collector:
   user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
-  # Це стеля, а не робоче значення: збирач сам зупиняється, коли
-  # сторінка віддала менше повного набору. Дві сторінки, які стояли
-  # тут раніше, приховували третину двокімнатних — їх 115, а бачили ми 82.
+  # This is a ceiling, not a working value: the collector stops by itself
+  # once a page returns less than a full set. The two pages configured
+  # here before hid a third of the two-room flats: there were 115, only 82 were seen.
   pages_per_search: 8
   delay_between_requests: 3.0
-  active_hours: [8, 22]      # локальний час, поза цим вікном збирач спить
+  active_hours: [8, 22]      # local time, the collector sleeps outside this window
 
 geo:
   nominatim_url: "https://nominatim.openstreetmap.org/search"
-  contact_email: "${NOMINATIM_EMAIL}"      # з .env; Nominatim просить контакт у User-Agent
-  min_interval: 1.2                          # секунд між запитами до Nominatim
+  contact_email: "${NOMINATIM_EMAIL}"      # from .env; Nominatim asks for a contact in the User-Agent
+  min_interval: 1.2                          # seconds between Nominatim requests
 
 notify:
-  # Токен береться з .env (TELEGRAM_TOKEN), тут його немає навмисно
+  # The token comes from .env (TELEGRAM_TOKEN), it is deliberately absent here
   min_score: 45
 
-  # Кому і що слати. Кожен має власні фільтри: співмешканцю, якому потрібна
-  # тільки трикімнатна, однушки не приходять взагалі.
-  # chat_id не пишеться сюди напряму: тут посилання на змінну з .env.
-  # Дізнатись свій chat_id: написати боту, тоді `flat-hunt chatid`.
+  # Who gets what. Each recipient has their own filters: a flatmate who
+  # needs only a three-room flat never gets one-room listings.
+  # chat_id is not written here directly: this is a reference to a variable from .env.
+  # To find your chat_id: message the bot, then run `flat-hunt chatid`.
   recipients:
     - name: я
       chat_id: "${TELEGRAM_CHAT_ID}"
@@ -148,9 +150,9 @@ notify:
       min_score: 45
       max_walk_min: 35
 
-    # Ще одержувач: додати FLATMATE_CHAT_ID у .env і розкоментувати
+    # Another recipient: add FLATMATE_CHAT_ID to .env and uncomment
     # - name: співмешканець
     #   chat_id: "${FLATMATE_CHAT_ID}"
-    #   searches: [r2, r3]      # тільки спільне житло
+    #   searches: [r2, r3]      # shared housing only
     #   min_score: 55
     #   max_walk_min: 30

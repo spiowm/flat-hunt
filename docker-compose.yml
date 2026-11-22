@@ -3,7 +3,7 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      # У Coolify задаються в UI, у git не потрапляють
+      # Set in the Coolify UI, never committed to git
       TELEGRAM_TOKEN: ${TELEGRAM_TOKEN}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
       NOMINATIM_EMAIL: ${NOMINATIM_EMAIL:-}

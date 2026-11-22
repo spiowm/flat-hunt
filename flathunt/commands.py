@@ -1,16 +1,16 @@
-"""Відповіді на натискання кнопок у Telegram.
+"""Replies to Telegram button presses.
 
-Кнопки надсилають звичайний текст, а не callback_query: так простіше
-й надійніше, бо не треба відповідати на запит у вікно в кілька секунд.
-Опитування вбудоване в цикл збирача — окремого процесу не потрібно.
+The buttons send plain text, not callback_query: simpler and more
+reliable, because there is no few-second window to answer the query in.
+Polling is built into the collector loop, no separate process is needed.
 """
 from . import alive, notify, store
 
 OFFSET_KEY = "telegram_offset"
 
-# Підписи кнопок мінялись, а клавіатура в Telegram persistent: на
-# телефоні лишається стара, доки не прийде повідомлення з новою. Тому
-# приймаємо всі варіанти, і нові, і колишні.
+# Button labels have changed, and the Telegram keyboard is persistent:
+# the phone keeps the old one until a message with the new one arrives.
+# So every variant is accepted, both current and former.
 TITLES = {
     "r1": "Однокімнатні — найкраще зараз",
     "r2": "Двокімнатні — найкраще зараз",
@@ -38,7 +38,7 @@ def _save_offset(conn, value):
 
 
 def top_for(conn, cfg, search_key, recipient, limit=8):
-    """Найкраще під конкретну конфігурацію, з урахуванням фільтрів людини."""
+    """Best listings for one search config, respecting the recipient's filters."""
     params = [search_key]
     sql = f"""SELECT * FROM ads
              WHERE search_key = ? AND rejected IS NULL AND dup_of IS NULL
@@ -54,13 +54,13 @@ def top_for(conn, cfg, search_key, recipient, limit=8):
 
 
 def listen_forever(cfg, recipients, stop=None):
-    """Окремий потік для кнопок.
+    """A separate thread for the buttons.
 
-    Опитування всередині циклу збору змушувало б чекати відповіді до
-    десяти хвилин — для кнопки це неприйнятно. Тут довге опитування
-    Telegram: запит висить до двадцяти пʼяти секунд і повертається
-    одразу, щойно щось надходить, тож відповідь приходить за секунди
-    й майже не витрачає трафіку.
+    Polling inside the collection loop would mean waiting up to ten
+    minutes for a reply, which is unacceptable for a button. This uses
+    Telegram long polling: the request hangs for up to twenty-five seconds
+    and returns as soon as something arrives, so the reply comes within
+    seconds and uses almost no traffic.
     """
     import time
 
@@ -75,7 +75,7 @@ def listen_forever(cfg, recipients, stop=None):
 
 
 def poll(cfg, conn, recipients, timeout=0):
-    """Читає нові повідомлення й відповідає на відомі кнопки."""
+    """Read new messages and answer the known buttons."""
     token = cfg["notify"].get("telegram_token")
     if not token:
         return 0
@@ -99,16 +99,16 @@ def poll(cfg, conn, recipients, timeout=0):
         chat_id = str((msg.get("chat") or {}).get("id") or "")
         text = (msg.get("text") or "").strip().lower()
         if chat_id not in known:
-            continue          # чужим не відповідаємо
+            continue          # strangers get no reply
         target = BUTTONS.get(text)
         if not target:
             continue
         key, title = target
         rows = top_for(conn, cfg, key, known[chat_id])
-        # Список теж не має вести на зняті оголошення
+        # The list must not lead to removed listings either
         rows, _ = alive.prune(conn, rows, store.mark_gone)
-        # Порожня база після запуску й порожній результат — різні речі,
-        # і плутати їх у відповіді не можна.
+        # An empty database right after start and an empty result are
+        # different things, and the reply must not confuse them.
         total = conn.execute("SELECT count(*) FROM ads WHERE search_key = ?", (key,)).fetchone()[0]
         notify.send(cfg, notify.digest(rows, title, warming=(total == 0)), chat_id, keyboard=True)
         answered += 1

@@ -1,13 +1,13 @@
-"""Повторні спроби для мережевих запитів.
+"""Retries for network requests.
 
-Обрив з'єднання трапляється: за перший вечір роботи один прохід
-втратив цілу конфігурацію на десять хвилин через `Connection reset
-by peer`. Для пошуку, де хороші варіанти розбирають за години,
-десять хвилин сліпоти — відчутна втрата, а сам збій минущий.
+Dropped connections do happen: on the first evening of running, one pass
+lost a whole search config for ten minutes because of `Connection reset
+by peer`. In a search where good flats are taken within hours, ten
+minutes of blindness is a real loss, and the failure itself is transient.
 """
 import time
 
-# Мережеві збої, які минають самі: обрив, таймаут, тимчасова відмова
+# Network failures that pass on their own: reset, timeout, temporary refusal
 TRANSIENT = ("connection reset", "recv failure", "timed out", "timeout",
              "connection aborted", "temporarily unavailable", "502", "503", "504",
              "eof occurred", "connection refused")
@@ -21,10 +21,10 @@ def is_transient(exc):
 
 
 def with_retry(call, attempts=3, on_retry=None):
-    """Викликає call(), повторюючи лише на минущих збоях.
+    """Call call(), retrying only on transient failures.
 
-    Постійні помилки (404, зміна розмітки) прокидаються одразу —
-    їх повтор не вилікує, а лише сховає проблему.
+    Permanent errors (404, changed markup) are raised immediately:
+    a retry will not fix them, it will only hide the problem.
     """
     last = None
     for attempt in range(attempts):

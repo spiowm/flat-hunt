@@ -1,9 +1,9 @@
-"""Картки у Telegram.
+"""Telegram cards.
 
-Розмітка — HTML, а не MarkdownV2. Обидві дають однаковий вигляд, але
-MarkdownV2 вимагає екранувати півтора десятка символів, і будь-яка тире
-чи дужка в назві вулиці ламає повідомлення цілком. У HTML екранувати
-треба три символи, тож ризик зіпсувати картку через чужий текст нижчий.
+The markup is HTML, not MarkdownV2. Both look the same, but MarkdownV2
+requires escaping some fifteen characters, and any dash or bracket in a
+street name breaks the whole message. HTML needs only three characters
+escaped, so the risk of a card broken by someone else's text is lower.
 """
 import html
 import re
@@ -13,16 +13,16 @@ import requests
 
 TIER_MARK = {"ideal": "🟢", "good": "🟡", "far": "🟠", "unknown": "⚪"}
 RISK_MARK = {"high": "🔴", "medium": "🟠", "low": "🟡"}
-# Всередині коду рівні англійською, а в картку йде українською —
-# картку читає людина, логи читає розробник.
+# Inside the code the levels are in English, and the card gets Ukrainian:
+# the card is read by a person, the logs by a developer.
 RISK_WORD = {"high": "високий", "medium": "середній", "low": "низький"}
 ROOMS_WORD = {1: "1-кімнатна", 2: "2-кімнатна", 3: "3-кімнатна"}
 
 KEYBOARD = {
-    # Три кнопки в один ряд: із повними словами вони не вміщаються
-    # у ширину телефона й переносяться, тому підписи короткі.
-    # Старі варіанти лишаються в BUTTONS: клавіатура на телефоні
-    # persistent і оновиться лише з наступним повідомленням.
+    # Three buttons in one row: with full words they do not fit the phone
+    # width and wrap, so the labels are short.
+    # Old variants stay in BUTTONS: the keyboard on the phone is
+    # persistent and only updates with the next message.
     "keyboard": [[{"text": "🔎 1-кімнатні"}, {"text": "🔎 2-кімнатні"},
                   {"text": "🔎 3-кімнатні"}]],
     "resize_keyboard": True,
@@ -31,7 +31,7 @@ KEYBOARD = {
 
 
 def _get(ad, key, default=None):
-    """Працює і з sqlite3.Row, і зі звичайним dict."""
+    """Works with both sqlite3.Row and a plain dict."""
     try:
         value = ad[key]
     except (KeyError, IndexError):
@@ -40,7 +40,7 @@ def _get(ad, key, default=None):
 
 
 def _human_age(iso):
-    """«11 років», «3 міс.», «14 днів» — щоб вік читався одразу."""
+    """"11 років", "3 міс.", "14 днів", so the age reads at a glance."""
     if not iso:
         return None
     try:
@@ -73,7 +73,7 @@ def _money(value):
 
 
 def _map_link(ad):
-    """Посилання на карту є завжди, коли є хоч якась точка."""
+    """There is always a map link when there is any point at all."""
     lat, lon = _get(ad, "lat"), _get(ad, "lon")
     if lat and lon:
         return f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
@@ -87,9 +87,9 @@ def card(ad, anchor=None):
     people = _get(ad, "people", 1) or 1
 
     head = ROOMS_WORD.get(rooms, f"{rooms}-кімнатна" if rooms else "квартира")
-    # Для дво- й трикімнатної планування вирішує так само, як кімнатність:
-    # прохідні кімнати означають, що жити по окремих не вийде. Тому
-    # позначка стоїть у першому ж рядку, а не десь у зауваженнях.
+    # For two- and three-room flats the layout matters as much as the room
+    # count: walk-through rooms mean they cannot be lived in separately. So
+    # the mark goes in the very first line, not somewhere in the notes.
     if (rooms or 0) >= 2:
         head += {"так": " · роздільні", "ні": " · ⚠ прохідні",
                  "мабуть ні": " · ⚠ мабуть прохідні"}.get(_get(ad, "layout_status"), "")
@@ -111,7 +111,7 @@ def card(ad, anchor=None):
         lines.append(html.escape(" · ".join(facts)))
     lines.append("")
 
-    # Відстань і карта — одним рядком, без окремого повідомлення з міткою
+    # Distance and map on one line, without a separate location message
     walk = _get(ad, "walk_min")
     dist = _get(ad, "dist_km")
     mark = TIER_MARK.get(_get(ad, "tier"), "⚪")
@@ -152,12 +152,12 @@ def card(ad, anchor=None):
     if extras:
         lines.append(html.escape(" · ".join(extras)))
 
-    # Вік оголошення й вік акаунта поруч: разом вони дають картину довіри
-    # одним поглядом. Свіже оголошення з дводенного акаунта і свіже
-    # оголошення з акаунта на десять років — зовсім різні речі.
-    # Телефон і склад фото приходять із ЛУНа. Телефон рятує від історії,
-    # коли оголошення знімають і зв'язатись уже нема як; склад фото прямо
-    # відповідає на питання «а чому кухню не сфоткали».
+    # Listing age and account age side by side: together they give a trust
+    # picture at a glance. A fresh listing from a two-day-old account and a
+    # fresh listing from a ten-year-old account are very different things.
+    # The phone and the photo breakdown come from LUN. The phone helps when
+    # the listing is taken down and there is no other way to get in touch;
+    # the photo breakdown directly answers "why is there no photo of the kitchen".
     phone = _get(ad, "phone")
     if phone:
         digits = re.sub(r"\D", "", str(phone))
@@ -198,7 +198,7 @@ def card(ad, anchor=None):
 
 
 def digest(rows, title, warming=False):
-    """Компактний список для кнопок: одне оголошення — два рядки."""
+    """Compact list for the buttons: two lines per listing."""
     if not rows:
         if warming:
             return (f"<b>{title}</b>\n\nЩе збираю дані — база наповнюється після запуску. "
@@ -229,7 +229,7 @@ def _post(cfg, method, payload, chat_id=None):
     token = cfg["notify"]["telegram_token"]
     chat_id = chat_id or cfg["notify"].get("telegram_chat_id")
     if not token or not chat_id:
-        return False, "telegram не налаштовано"
+        return False, "telegram is not configured"
     r = requests.post(f"https://api.telegram.org/bot{token}/{method}",
                       json={"chat_id": chat_id, **payload}, timeout=20)
     ok = r.ok and r.json().get("ok")

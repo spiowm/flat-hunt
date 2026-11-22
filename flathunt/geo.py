@@ -1,8 +1,8 @@
-"""Розпізнавання вулиці з тексту оголошення та відстань до точки відліку.
+"""Street recognition from listing text and distance to the anchor point.
 
-OLX віддає координати центроїда району (17 унікальних точок на 80 оголошень,
-у всіх show_detailed=false), тому його map використовувати не можна.
-Єдиний надійний сигнал — назва вулиці в тексті.
+OLX returns district centroid coordinates (17 unique points for 80 listings,
+all with show_detailed=false), so its map cannot be used.
+The only reliable signal is the street name in the text.
 """
 import math
 import re
@@ -12,15 +12,15 @@ import requests
 
 from . import store
 
-# «вул. Городоцька», «по вулиці Зерова», «просп. Свободи», «пл. Ринок»
+# "вул. Городоцька", "по вулиці Зерова", "просп. Свободи", "пл. Ринок"
 STREET_RE = re.compile(
     r"(?P<kind>вул(?:иц[іяею]|\.)?|просп(?:ект|\.)?|пр\.|площ[аі]|пл\.)\s*\.?\s*"
     r"(?P<name>[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+(?:\s+[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’.\-]+)?)"
 )
 
-# «пр. Шевченка» — це проспект у центрі, а «вул. Шевченка» тягнеться
-# до Рясного за годину ходьби. Тип конче треба зберігати: без нього
-# центральна квартира відсіювалась як така, що за сто шість хвилин.
+# "пр. Шевченка" is an avenue in the centre, while "вул. Шевченка" runs
+# out to Riasne, an hour's walk away. The type must be kept: without it a
+# central flat was rejected as being a hundred and six minutes away.
 KIND = {"просп": "проспект", "пр.": "проспект", "площ": "площа", "пл.": "площа"}
 
 
@@ -30,23 +30,23 @@ def _kind_of(raw):
         if raw.startswith(prefix.rstrip(".")):
             return name
     return "вулиця"
-# номер будинку одразу після назви — тоді точка набагато точніша
+# House number right after the name: the point is then much more precise
 HOUSE_RE = re.compile(r"\s*,?\s*(\d{1,3}[А-ЯA-Zа-яa-z]?)\b")
 
-# Межі Львова — відсікають промахи геокодера (Стрийська зі Львова
-# інакше знаходиться під Дрогобичем)
+# Lviv bounds cut off geocoder misses (otherwise Stryiska from Lviv
+# is found near Drohobych)
 LVIV_BBOX = (49.75, 49.92, 23.90, 24.16)
 
-# Але сама рамка завелика: це прямокутник дев'ятнадцять на дев'ятнадцять
-# кілометрів, і приміські села в нього влазять. «Вулиця Святого Теодора»
-# знайшлась у Малечковичах за 10.7 км, і квартира з центру дістала
-# 160 хвилин ходьби та відсів. Тому додатково міряємо від якоря.
+# But the box alone is too big: it is nineteen by nineteen kilometres,
+# and suburban villages fit inside. "Вулиця Святого Теодора" was found in
+# Malechkovychi 10.7 km away, and a flat in the centre got 160 walking
+# minutes and was rejected. So the distance from the anchor is checked too.
 #
-# Вісім кілометрів: наш найдальший тір — 90 хвилин пішки, а це 6.75 км
-# ДОРОГАМИ, тобто по прямій ще менше. Все, що далі за вісім, кандидатом
-# бути не може за жодних умов, тож нічого потрібного межа не ріже. Зате
-# хибна точка за десять кілометрів гірша за відсутність адреси: без неї
-# спрацював би запасний варіант із центром району.
+# Eight kilometres: the farthest tier is 90 minutes on foot, which is
+# 6.75 km BY ROAD, so even less in a straight line. Anything beyond eight
+# cannot be a candidate under any conditions, so the limit cuts nothing
+# useful. A false point ten kilometres away, on the other hand, is worse
+# than no address: without it the district-centre fallback would kick in.
 MAX_KM_FROM_ANCHOR = 8
 
 _last_request = [0.0]
@@ -66,8 +66,8 @@ def in_lviv(lat, lon):
     return a < lat < b and c < lon < d
 
 
-# Титули у назвах вулиць пишуть скорочено, і регекс обривався на крапці:
-# «вул.Кн.Ольги» давало назву «Кн». Одна така картка вже пішла в розсилку.
+# Titles in street names are abbreviated, and the regex stopped at the dot:
+# "вул.Кн.Ольги" gave the name "Кн". One such card was already sent out.
 ABBREV = {
     "кн": "Княгині", "св": "Святого", "ген": "Генерала", "акад": "Академіка",
     "митр": "Митрополита", "проф": "Професора", "марш": "Маршала",
@@ -75,8 +75,8 @@ ABBREV = {
 }
 ABBREV_RE = re.compile(r"\b(" + "|".join(ABBREV) + r")\.\s*", re.IGNORECASE)
 
-# Ініціал у кінці назви — це вже сусідня вулиця з переліку:
-# «Кн.Ольги-Л. Кобилиці» це ріг двох вулиць, а не одна назва.
+# An initial at the end of the name is already the next street in a list:
+# "Кн.Ольги-Л. Кобилиці" is a corner of two streets, not one name.
 TRAILING_INITIAL = re.compile(r"[\s\-]+[А-ЯІЇЄҐ]\.?$")
 
 
@@ -85,7 +85,7 @@ def _expand(text):
 
 
 def extract_street(title, description):
-    """Повертає (назва, номер_будинку|None, впевненість, тип)."""
+    """Return (name, house_number|None, confidence, kind)."""
     text = _expand(f"{title} . {description or ''}")
     m = STREET_RE.search(text)
     if m:
@@ -96,9 +96,9 @@ def extract_street(title, description):
     return None, None, None, "вулиця"
 
 
-# В оголошеннях вулицю пишуть у місцевому відмінку: «на Садовій»,
-# «по Замарстинівській». Геокодер таких форм не знає й повертає порожньо,
-# тож квартира лишається без відстані. Відмінюємо назад у називний.
+# Listings write the street in the locative case: "на Садовій",
+# "по Замарстинівській". The geocoder does not know these forms and returns
+# nothing, so the flat is left without a distance. Decline back to nominative.
 DECLENSION = (
     ("ській", "ська"), ("цькій", "цька"), ("зькій", "зька"),
     ("чній", "чна"), ("шній", "шня"), ("жній", "жня"),
@@ -109,7 +109,7 @@ DECLENSION = (
 
 
 def undecline(name):
-    """«Садовій» -> «Садова». Повертає None, якщо форма й так називна."""
+    """"Садовій" -> "Садова". Returns None if the form is already nominative."""
     if not name:
         return None
     head, _, last = name.rpartition(" ")
@@ -121,7 +121,7 @@ def undecline(name):
 
 
 def geocode(conn, name, house, cfg, kind="вулиця"):
-    """Геокодує вулицю через Nominatim із кешем у БД."""
+    """Geocode a street via Nominatim, cached in the database."""
     query = f"{kind} {name}"
     if house:
         query += f", {house}"
@@ -172,10 +172,10 @@ DISTRICTS = ("Галицький", "Личаківський", "Залізнич
 
 
 def district_conflict(conn, query, olx_district):
-    """Nominatim іноді чіпляє не той будинок на довгій вулиці.
+    """Nominatim sometimes picks the wrong house on a long street.
 
-    Дешевий детектор: якщо геокодер каже один район Львова, а OLX — інший,
-    точці довіряти не можна.
+    A cheap detector: if the geocoder says one Lviv district and OLX says
+    another, the point cannot be trusted.
     """
     if not olx_district:
         return False
@@ -187,20 +187,20 @@ def district_conflict(conn, query, olx_district):
     return bool(found) and olx_district not in found
 
 
-# Публічний демо-сервер OSRM тримає лише автомобільний профіль: запит
-# на /foot/ мовчки обслуговується машиною, і тривалість виходить утричі
-# заниженою. Відстань по дорогах при цьому адекватна, тож беремо її
-# і рахуємо час самі за нормальною швидкістю ходьби.
+# The public OSRM demo server only runs the car profile: a /foot/ request
+# is silently served by the car profile, and the duration comes out three
+# times too low. The road distance is still sound, so it is taken and the
+# time is computed from a normal walking speed.
 OSRM = "https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}"
 WALK_KMH = 4.5
 
 
 def walk_route(conn, lat, lon, cfg):
-    """Скільки насправді йти пішки. Пряма лінія бреше: біля вокзалу
-    колія перетворює 1 км прямою на добрих 25 хвилин ходу.
+    """How long the walk really is. A straight line lies: near the railway
+    station the tracks turn 1 km in a straight line into a good 25 minutes on foot.
 
-    Результат кешується в тій самій таблиці, що й геокодування,
-    під ключем із координатами.
+    The result is cached in the same table as geocoding, under a key
+    built from the coordinates.
     """
     anchor = cfg["anchor"]
     key = f"walk:{lat:.5f},{lon:.5f}"
@@ -233,7 +233,7 @@ def walk_route(conn, lat, lon, cfg):
 
 
 def _district_fallback(conn, ad, cfg):
-    """Остання спроба: прив'язати хоча б до центру району."""
+    """Last resort: anchor at least to the district centre."""
     point = district_point(conn, ad.get("district"), cfg)
     if point is None:
         return ad
@@ -247,7 +247,7 @@ def _district_fallback(conn, ad, cfg):
 
 
 def _split_stored(street):
-    """Розбирає збережену адресу «Менцинського, 3» назад на назву й номер."""
+    """Split a stored address "Менцинського, 3" back into name and number."""
     if not street:
         return None, None
     parts = [p.strip() for p in street.split(",")]
@@ -257,10 +257,10 @@ def _split_stored(street):
 
 
 def district_point(conn, district, cfg):
-    """Центр району як груба прив'язка, коли вулиці не знайшли.
+    """District centre as a rough anchor when no street was found.
 
-    Краще показати «приблизно два кілометри, район Галицький», ніж
-    порожнє місце: людина принаймні розуміє, у який бік дивитись.
+    Better to show "about two kilometres, Halytskyi district" than an empty
+    spot: the person at least knows which direction to look.
     """
     if not district:
         return None
@@ -292,7 +292,7 @@ def district_point(conn, district, cfg):
 
 
 def _measure(conn, ad, cfg):
-    """Відстань і хвилини ходьби від уже відомої точки."""
+    """Distance and walking minutes from an already known point."""
     lat, lon = ad["lat"], ad["lon"]
     ad["dist_km"] = round(haversine(cfg["anchor"]["lat"], cfg["anchor"]["lon"], lat, lon), 2)
     walk = walk_route(conn, lat, lon, cfg)
@@ -302,20 +302,20 @@ def _measure(conn, ad, cfg):
 
 
 def locate(conn, ad, cfg):
-    """Доповнює оголошення street/lat/lon/dist_km. Змінює ad на місці."""
-    # ЛУН і DIM.RIA віддають координати самого будинку. Витягувати
-    # вулицю з тексту й геокодувати її поверх цього означає проміняти
-    # точну адресу на здогад: на вибірці ЛУНа так з'їжджали дев'ять
-    # карток із дванадцяти, найгірша на 3.6 км. Квартира отримувала
-    # чужі хвилини ходьби й через них відсівалась.
+    """Fill in street/lat/lon/dist_km for a listing. Modifies ad in place."""
+    # LUN and DIM.RIA return the coordinates of the building itself.
+    # Extracting the street from text and geocoding it on top means trading
+    # an exact address for a guess: on a LUN sample nine cards out of twelve
+    # drifted this way, the worst by 3.6 km. The flat got someone else's
+    # walking minutes and was rejected because of them.
     #
-    # Найяскравіший приклад із DIM.RIA: в API стоїть «вул. Петра
-    # Полтави», а в описі продавець написав розмовне «вул. Патона
-    # ( Полтави )» — і регекс перемагав API.
+    # The most striking DIM.RIA example: the API says "вул. Петра
+    # Полтави", while the seller wrote the colloquial "вул. Патона
+    # ( Полтави )" in the description, and the regex beat the API.
     if ad.get("coords_from_source") and ad.get("lat") and ad.get("lon"):
         if not ad.get("street"):
-            # Адреси джерело не дало: назву з тексту беремо лише як
-            # підпис, точку не рухаємо.
+            # The source gave no address: the name from the text is used
+            # only as a label, the point is not moved.
             name, house, _, _ = extract_street(ad.get("title"), ad.get("description"))
             if name:
                 ad["street"] = f"{name}, {house}" if house else name
@@ -329,9 +329,9 @@ def locate(conn, ad, cfg):
         ad["street"] = f"{name}, {house}" if house else name
         ad["street_conf"] = ("вул+буд" if house else conf)
     else:
-        # Регекс не впорався — але адресу міг знайти розбір опису моделлю,
-        # і вона вже лежить у полі street. Саме заради таких випадків
-        # модель і потрібна, тож ігнорувати її результат тут не можна.
+        # The regex failed, but the model's description parsing may have
+        # found the address, and it is already in the street field. Cases
+        # like this are exactly why the model exists, so its result must not be ignored.
         name, house = _split_stored(ad.get("street"))
         if not name:
             ad["street"] = None
@@ -344,7 +344,7 @@ def locate(conn, ad, cfg):
 
     point = geocode(conn, name, house, cfg, kind)
 
-    # Не знайшлось — можливо, назва стоїть у місцевому відмінку
+    # Not found: the name may be in the locative case
     if point is None:
         alt = undecline(name)
         if alt:
@@ -355,15 +355,15 @@ def locate(conn, ad, cfg):
                 name = alt
                 ad["street"] = f"{alt}, {house}" if house else alt
 
-    # Перехресна перевірка району потрібна не лише для номера будинку:
-    # довга вулиця з однойменним двійником на іншому кінці міста дає
-    # такий самий промах, «Шевченка» без номера знаходилась у Рясному.
+    # The district cross-check is needed not only for the house number:
+    # a long street with a namesake at the other end of the city gives the
+    # same miss, "Шевченка" without a number was found in Riasne.
     #
-    # Але сама по собі розбіжність району нічого не доводить: межі в
-    # OpenStreetMap і в OLX не збігаються, і центральні вулиці на межі
-    # дають хибне спрацювання. Перша версія цієї перевірки знеструмила
-    # Рапапорту з її пʼятьма хвилинами ходьби. Тому розбіжність важить
-    # лише разом із великою відстанню — тоді це справді інша вулиця.
+    # But a district mismatch alone proves nothing: the boundaries in
+    # OpenStreetMap and OLX do not match, and central streets on the border
+    # trigger false alarms. The first version of this check knocked out
+    # Rapaporta with its five walking minutes. So a mismatch counts only
+    # together with a large distance: then it really is a different street.
     q = f"{kind} {name}" + (f", {house}" if house else "") + ", Львів, Україна"
     if point is not None and district_conflict(conn, q, ad.get("district")):
         far = haversine(cfg["anchor"]["lat"], cfg["anchor"]["lon"], point[0], point[1]) > 3.0

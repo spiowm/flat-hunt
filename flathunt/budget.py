@@ -13,10 +13,10 @@ still counted against the quota on their side.
 import uuid
 from datetime import UTC, datetime, timedelta
 
-# uid потрібен для синхронізації: локальний запуск і VPS ділять один
-# ключ, і в Mongo їхні витрати мають скластися, а не перезаписати одна
-# одну. Без унікального ідентифікатора рядка дві машини вважали б, що
-# кожна має повний ліміт, і разом витратили б удвічі більше.
+# uid is needed for sync: a local run and the VPS share one key, and in
+# Mongo their spending must add up rather than overwrite each other.
+# Without a unique row id, each machine would think it has the full
+# allowance, and together they would spend twice as much.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_spend (
     uid     TEXT PRIMARY KEY,
@@ -45,10 +45,10 @@ def spent(conn, service, since):
 
 
 def remaining(conn, service, monthly, hourly, now=None):
-    """Скільки запитів ще можна витратити: за місяць і за годину.
+    """How many requests can still be spent: this month and this hour.
 
-    Годинне вікно ковзне, а не прив'язане до початку години — саме так
-    його рахує RIA: перевищення о 10:15 знімається об 11:15.
+    The hourly window is sliding, not tied to the start of the hour,
+    because that is how RIA counts it: an overrun at 10:15 clears at 11:15.
     """
     now = now or _now()
     by_month = monthly - spent(conn, service, _month_start(now))
@@ -57,12 +57,12 @@ def remaining(conn, service, monthly, hourly, now=None):
 
 
 def allowance(conn, service, monthly, hourly, now=None):
-    """Скільки запитів дозволено просто зараз — менше з двох лімітів."""
+    """How many requests are allowed right now: the smaller of the two limits."""
     return min(*remaining(conn, service, monthly, hourly, now=now))
 
 
 def charge(conn, service, count=1):
-    """Записує витрату. Робити це треба ДО запиту, а не після."""
+    """Record the spend. This must happen BEFORE the request, not after."""
     ts = _now().isoformat(timespec="seconds")
     conn.executemany(
         "INSERT OR IGNORE INTO api_spend (uid, service, ts) VALUES (?, ?, ?)",
@@ -81,7 +81,7 @@ def last_spend(conn, service):
 
 
 def due(conn, service, every_hours, now=None):
-    """Чи минув інтервал від останнього звернення до сервісу."""
+    """Whether the interval since the last call to the service has passed."""
     if not every_hours:
         return True
     last = last_spend(conn, service)
@@ -91,7 +91,7 @@ def due(conn, service, every_hours, now=None):
 
 
 def prune(conn, service, keep_days=70):
-    """Записи, старші за два місяці, на ліміти вже не впливають."""
+    """Records older than two months no longer affect the limits."""
     cutoff = (_now() - timedelta(days=keep_days)).isoformat(timespec="seconds")
     conn.execute("DELETE FROM api_spend WHERE service = ? AND ts < ?", (service, cutoff))
     conn.commit()

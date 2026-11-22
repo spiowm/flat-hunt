@@ -43,16 +43,16 @@ SITE = "https://dom.ria.com/uk/"
 STATE_KEY = "window.__INITIAL_STATE__="
 SERVICE = "dimria"
 
-# Довгострокова оренда квартир у Львові. Ідентифікатори перевірені на
-# живому API: category=1 — саме квартири (485 із 879 оренд у Львові),
-# а realty_type=1, який тут стояв раніше, давав нуль результатів.
+# Long-term flat rentals in Lviv. The ids were verified against the live
+# API: category=1 is flats specifically (485 of 879 rentals in Lviv),
+# while realty_type=1, which used to be here, gave zero results.
 OPERATION_LONG_RENT = 3
 CATEGORY_FLAT = 1
 CURRENCY_UAH = 3
 
-# Львів. Питати їх щоразу — це два запити з тисячі на місяць за даними,
-# які не змінюються. Гірше того: пошук за підрядком «Львів» знаходив
-# першими «Брюховичі (Львів)» — приміське село з cityID 19191.
+# Lviv. Asking for them every time costs two requests out of a thousand a
+# month for data that never changes. Worse, a substring search for "Львів"
+# found "Брюховичі (Львів)" first, a suburban village with cityID 19191.
 LVIV_STATE_ID = 5
 LVIV_CITY_ID = 5
 
@@ -64,15 +64,15 @@ def _session():
 
 
 # --------------------------------------------------------------------------
-# Запити з обліком квоти
+# Quota-aware requests
 # --------------------------------------------------------------------------
 
 class OutOfQuota(Exception):
-    """Ліміт вичерпано — далі не ходимо, інакше ключ заблокують."""
+    """Quota exhausted: stop here, otherwise the key gets blocked."""
 
 
 class _Wallet:
-    """Дозволяє рівно стільки запитів, скільки лишилось за обома лімітами."""
+    """Allow exactly as many requests as both limits still have left."""
 
     def __init__(self, conn, cfg):
         ria = (cfg.get("dimria") or {})
@@ -89,14 +89,14 @@ class _Wallet:
 
 
 def _api(session, path, key, wallet, **params):
-    """Витрата записується ДО запиту: невдалий теж рахується на їхньому боці."""
+    """The spend is recorded BEFORE the request: a failed one also counts on their side."""
     if wallet is not None:
         wallet.take()
 
     def once():
         r = session.get(f"{API}/{path}", params={"api_key": key, "lang_id": 4, **params})
         if r.status_code == 429:
-            raise OutOfQuota("429 від RIA — ліміт вичерпано")
+            raise OutOfQuota("429 from RIA: quota exhausted")
         r.raise_for_status()
         return r.json()
 
@@ -104,10 +104,10 @@ def _api(session, path, key, wallet, **params):
 
 
 def search_ids(session, key, wallet, search):
-    """Один запит на діапазон: фільтри за кімнатністю й ціною працюють.
+    """One request per range: the room count and price filters work.
 
-    Без фільтрів вибірка — 485 оголошень, із ними 35 однокімнатних і
-    65 двокімнатних, тобто рівно те, що нас цікавить, за один запит.
+    Without filters the result is 485 listings, with them 35 one-room and
+    65 two-room flats, exactly what is needed, in a single request.
     """
     data = _api(
         session, "search", key, wallet,
@@ -129,11 +129,11 @@ def fetch_one(session, key, wallet, realty_id):
 
 
 # --------------------------------------------------------------------------
-# Режим без ключа: розбір стану сторінки каталогу
+# Keyless mode: parsing the catalogue page state
 # --------------------------------------------------------------------------
 
 def _extract_state(html):
-    """Стан лежить прямо як JS-об'єкт, тож рахуємо дужки."""
+    """The state is a raw JS object, so brackets are counted."""
     start = html.find(STATE_KEY)
     if start < 0:
         return None
@@ -164,7 +164,7 @@ def scrape_catalog(session=None):
 
 
 # --------------------------------------------------------------------------
-# Нормалізація під спільну схему
+# Normalisation to the shared schema
 # --------------------------------------------------------------------------
 
 def _num(value):
@@ -175,11 +175,12 @@ def _num(value):
 
 
 def _price_uah(item):
-    """Ціна в гривні.
+    """Price in hryvnias.
 
-    `priceArr` тримає одну й ту саму ціну в трьох валютах, де ключ 3 —
-    гривня. Це єдине надійне джерело: `price` подано у валюті оголошення,
-    а поля `priceUAH`, на яке спирався попередній код, в API немає взагалі.
+    `priceArr` holds the same price in three currencies, where key 3 is
+    the hryvnia. This is the only reliable source: `price` is in the
+    listing's currency, and the `priceUAH` field the previous code relied
+    on does not exist in the API at all.
     """
     raw = (item.get("priceArr") or {}).get("3")
     if raw is not None:
@@ -193,12 +194,12 @@ def _price_uah(item):
 
 
 def _street(item):
-    """«вул. Шептицьких» + 40 -> («Шептицьких, 40», «вул+буд»).
+    """"вул. Шептицьких" + 40 -> ("Шептицьких, 40", "вул+буд").
 
-    Тип вулиці тут відкидаємо свідомо: адреса потрібна для показу й
-    дедуплікації, а геокодувати нічого — координати приходять точні.
-    Формат збігається з ЛУНом, інакше та сама квартира з двох джерел
-    не склеїлась би.
+    The street type is dropped on purpose: the address is needed for
+    display and deduplication, and there is nothing to geocode since the
+    coordinates arrive exact. The format matches LUN's, otherwise the same
+    flat from two sources would not be merged.
     """
     raw = (item.get("street_name_uk") or item.get("street_name") or "").strip()
     if not raw:
@@ -206,8 +207,8 @@ def _street(item):
     name = STREET_PREFIX.sub("", raw).strip()
     if not name:
         return None, None
-    # Номер будинку часто порожній у building_number_str, але лежить
-    # у building_number_for_map — саме за ним будинок і показують на карті.
+    # The house number is often empty in building_number_str but present
+    # in building_number_for_map, which is what the map uses to show the building.
     house = str(item.get("building_number_str") or "").strip()
     if not house:
         house = str(item.get("building_number_for_map") or "").strip()
@@ -217,12 +218,12 @@ def _street(item):
 
 
 def _coords(item):
-    """Координати беремо, лише коли вони точні.
+    """Take coordinates only when they are exact.
 
-    `radius_location` — радіус розмиття: нуль означає справжню точку
-    будинку. Ненульовий радіус нічим не кращий за центроїд району,
-    а видавати його за точну адресу небезпечно: саме через такі точки
-    квартира отримує неправдиві хвилини ходьби.
+    `radius_location` is the blur radius: zero means the real building
+    point. A non-zero radius is no better than a district centroid, and
+    passing it off as an exact address is dangerous: points like that are
+    exactly what give a flat false walking minutes.
     """
     if item.get("radius_location"):
         return None, None
@@ -233,11 +234,11 @@ def _coords(item):
 
 
 def _photo_url(item):
-    """Фото лежить не за тим шляхом, що в `main_photo`.
+    """The photo is not at the path given in `main_photo`.
 
-    У полі стоїть внутрішній шлях виду dom/photo/34120/.../341207652.jpg,
-    але CDN на нього відповідає 415. Реальне посилання збирається зі
-    слаґа оголошення й номера знімка.
+    The field holds an internal path like dom/photo/34120/.../341207652.jpg,
+    but the CDN answers 415 for it. The real link is built from the
+    listing slug and the photo number.
     """
     main = str(item.get("main_photo") or "")
     photo_id = re.search(r"(\d+)\.[a-z]+$", main)
@@ -248,7 +249,7 @@ def _photo_url(item):
 
 
 def normalize(item, search):
-    """Приводить оголошення DIM.RIA до тієї ж схеми, що й OLX."""
+    """Convert a DIM.RIA listing to the same schema as OLX."""
     street, conf = _street(item)
     lat, lon = _coords(item)
     realty_id = item.get("realty_id")
@@ -278,17 +279,17 @@ def normalize(item, search):
         "house_type": item.get("wall_type_uk") or item.get("realty_type_name_uk"),
         "city": item.get("city_name_uk"),
         "district": item.get("district_name_uk"),
-        # Адреса й координати приходять готовими, геокодувати не треба
+        # Address and coordinates arrive ready, no geocoding needed
         "street": street,
         "street_conf": conf,
         "lat": lat,
         "lon": lon,
-        # Точка самого будинку, а не здогад із тексту
+        # The point of the building itself, not a guess from the text
         "coords_from_source": True,
         "is_business": 1 if item.get("agency_id") else 0,
         "user_id": str(item.get("user_id")) if item.get("user_id") else None,
-        # Дати реєстрації продавця DIM.RIA не віддає: об'єкт `user`
-        # приходить порожнім. Головний антискам-сигнал тут недоступний.
+        # DIM.RIA does not return the seller's registration date: the `user`
+        # object comes back empty. The main anti-scam signal is unavailable here.
         "created_time": item.get("publishing_date"),
         "photos": item.get("photos_count") or 0,
         "photo_url": _photo_url(item),
@@ -304,20 +305,20 @@ def _matches(ad, search):
 
 
 def _stub(realty_id, search):
-    """Позначка «оголошення ще у видачі» — без запиту деталей.
+    """A "listing is still in the results" marker, without a detail request.
 
-    Зникнення ловиться на етапі пошуку, який і так вертає всі живі
-    ідентифікатори, тож платити за деталі заради цього не треба.
+    Disappearance is caught at the search step, which returns all live ids
+    anyway, so there is no need to pay for details for this.
     """
     return {"id": f"dimria:{realty_id}", "source": "dimria", "search_key": search["key"]}
 
 
 def collect(searches, cfg, conn=None):
-    """Повертає (оголошення, живі ідентифікатори за конфігураціями).
+    """Return (listings, live ids per search config).
 
-    Деталі запитуються лише для тих оголошень, яких ще немає в базі:
-    місце розташування квартири не змінюється, тож повторно платити за
-    вже відоме безглуздо.
+    Details are requested only for listings not yet in the database: a
+    flat's location does not change, so paying again for what is already
+    known is pointless.
     """
     key = os.environ.get("RIA_API_KEY", "").strip()
     if not key or conn is None:
@@ -347,7 +348,7 @@ def collect(searches, cfg, conn=None):
                 out.append(ad)
             time.sleep(delay)
     except OutOfQuota:
-        # Те, що встигли зібрати, лишається корисним
+        # Whatever was collected so far is still useful
         pass
 
     return out, live

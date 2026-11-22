@@ -1,8 +1,8 @@
-"""Збирач OLX.
+"""OLX collector.
 
-Уся потрібна інформація лежить у __PRERENDERED_STATE__ сторінки списку:
-опис, параметри, поверх, планування, фото, isBusiness, createdTime.
-Тому одна сторінка = 40 повних оголошень, окремо кожне тягнути не треба.
+Everything needed is in the __PRERENDERED_STATE__ of the list page:
+description, parameters, floor, layout, photos, isBusiness, createdTime.
+So one page = 40 complete listings, no need to fetch each one separately.
 """
 import contextlib
 import json
@@ -10,15 +10,15 @@ import re
 import time
 import urllib.parse
 
-# Cloudflare на OLX фільтрує за TLS-відбитком, а не за заголовками:
-# з Fedora звичайний requests проходить, з debian-slim у контейнері —
-# 403 навіть із повним набором браузерних заголовків. curl_cffi відтворює
-# рукостискання справжнього Chrome і знімає питання на будь-якому хості.
+# Cloudflare on OLX filters by TLS fingerprint, not by headers: plain
+# requests gets through from Fedora, but from debian-slim in a container
+# it gets 403 even with a full set of browser headers. curl_cffi reproduces
+# a real Chrome handshake and solves this on any host.
 try:
     from curl_cffi import requests as http
 
     IMPERSONATE = {"impersonate": "chrome"}
-except ImportError:  # локально можна й без нього
+except ImportError:  # works locally without it
     import requests as http
 
     IMPERSONATE = {}
@@ -65,7 +65,7 @@ def fetch_state(url, user_agent, timeout=30):
     )
     m = STATE_RE.search(r.text)
     if not m:
-        raise RuntimeError(f"не знайдено __PRERENDERED_STATE__ у {url}")
+        raise RuntimeError(f"__PRERENDERED_STATE__ not found in {url}")
     payload = json.loads(m.group(1))
     with contextlib.suppress(Exception):
         payload = urllib.parse.unquote(payload)
@@ -73,11 +73,11 @@ def fetch_state(url, user_agent, timeout=30):
 
 
 def total_count(state):
-    """Скільки оголошень OLX обіцяє за цим запитом.
+    """How many listings OLX promises for this query.
 
-    Потрібне, бо розмір сторінки в них плаває: 39, 40, 41 у різних
-    проходах. Зупинятись за «сторінка неповна, отже остання» не можна —
-    так одного разу загубилось двадцять три однокімнатні з шістдесяти двох.
+    Needed because their page size drifts: 39, 40, 41 on different passes.
+    Stopping on "the page is not full, so it is the last" does not work:
+    that once lost twenty-three one-room flats out of sixty-two.
     """
     found = []
 
@@ -97,7 +97,7 @@ def total_count(state):
 
 
 def extract_ads(state):
-    """Дістає масив оголошень із стану, де б він не лежав."""
+    """Pull the listings array out of the state, wherever it is."""
     found = []
 
     def walk(node):
@@ -120,7 +120,7 @@ def _params_map(ad):
     out = {}
     for p in ad.get("params") or []:
         value = p.get("value")
-        # Здебільшого це рядок, але подекуди обʼєкт із підписом
+        # Usually a string, but sometimes an object with a label
         if isinstance(value, dict):
             value = value.get("label") or value.get("key")
         out[p.get("key")] = value
@@ -135,7 +135,7 @@ def _num(value):
 
 
 def normalize(ad, search):
-    """Приводить оголошення OLX до внутрішньої схеми."""
+    """Convert an OLX listing to the internal schema."""
     p = _params_map(ad)
     price = None
     price_obj = ad.get("price") or {}
@@ -164,9 +164,9 @@ def normalize(ad, search):
         "area": _num(p.get("total_area")),
         "floor": int(_num(p.get("floor"))) if _num(p.get("floor")) is not None else None,
         "total_floors": int(_num(p.get("total_floors"))) if _num(p.get("total_floors")) is not None else None,
-        # Ключ саме "layout": ані flat_planning, ані planning в OLX не
-        # існує, тож планування не діставалось жодного разу — колонка
-        # стояла порожня у всій базі, хоча сайт віддає його прямо тут.
+        # The key is exactly "layout": neither flat_planning nor planning
+        # exists on OLX, so the layout was never extracted and the column
+        # was empty across the whole database, although the site returns it right here.
         "layout": p.get("layout") or p.get("flat_planning") or p.get("planning"),
         "renovation": p.get("flat_renovation") or p.get("renovation"),
         "furniture": p.get("furnish") or p.get("furniture"),
@@ -176,7 +176,7 @@ def normalize(ad, search):
         "is_business": 1 if ad.get("isBusiness") else 0,
         "seller": contact.get("name") or user.get("name"),
         "user_id": str(user.get("id")) if user.get("id") else None,
-        # Вік акаунта — найдешевший сигнал шахрайства, лежить прямо тут
+        # Account age is the cheapest fraud signal, and it is right here
         "user_created": user.get("created"),
         "user_verified": (user.get("verification") or {}).get("status"),
         "created_time": ad.get("createdTime"),
@@ -187,7 +187,7 @@ def normalize(ad, search):
 
 
 def collect(search, cfg):
-    """Повертає список нормалізованих оголошень для однієї пошукової конфігурації."""
+    """Return a list of normalised listings for one search config."""
     ua = cfg["collector"]["user_agent"]
     delay = cfg["collector"]["delay_between_requests"]
     out, seen = [], set()
@@ -208,8 +208,8 @@ def collect(search, cfg):
             seen.add(ad.get("id"))
             out.append(normalize(ad, search))
 
-        # Зупиняємось, коли зібрали все обіцяне або сторінка не дала
-        # нічого нового. Розмір сторінки для цього не годиться — він плаває.
+        # Stop once everything promised is collected or a page gives
+        # nothing new. Page size is no good for this, it drifts.
         if expected is not None and len(seen) >= expected:
             break
         if len(seen) == before:

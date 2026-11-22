@@ -11,18 +11,18 @@ to sending someone after a flat that no longer exists.
 """
 from curl_cffi import requests as http
 
-# Тільки коди відповіді. Шукати в тексті фразу «оголошення більше не
-# доступне» не можна: OLX вантажить у кожну сторінку повний словник
-# перекладів інтерфейсу, тож ця фраза є і на живих сторінках. Перша
-# версія перевірки через це оголосила мертвою найкращу двокімнатну.
+# Status codes only. Searching the page for "this ad is no longer
+# available" does not work: OLX loads the full UI translation dictionary
+# into every page, so the phrase is present on live pages too. The first
+# version of this check declared the best two-room flat dead because of it.
 DEAD_CODES = {404, 410}
 
 
 def check(url, timeout=20):
-    """True — живе, False — знято, None — не вдалося перевірити.
+    """True: alive, False: removed, None: could not check.
 
-    Невідомість трактуємо як «живе»: краще показати зайве, ніж мовчки
-    сховати нормальне оголошення через одну мережеву помилку.
+    Unknown is treated as alive: better to show an extra card than to
+    silently hide a good listing because of one network error.
     """
     if not url:
         return None
@@ -39,7 +39,7 @@ def check(url, timeout=20):
 
 
 def prune(conn, rows, mark_gone):
-    """Відсіює мертві оголошення зі списку, позначаючи їх у базі."""
+    """Drop dead listings from the list and mark them in the database."""
     alive_rows, dead = [], 0
     for row in rows:
         if check(row["url"]) is False:

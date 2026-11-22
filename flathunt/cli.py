@@ -1,10 +1,10 @@
-"""flat-hunt — пошук квартири у Львові біля церкви св. Анни.
+"""flat-hunt: a flat search in Lviv near St. Anne's Church.
 
-  python3 run.py collect          один прохід: зібрати, оцінити, надіслати нове
-  python3 run.py collect --quiet  те саме, але без надсилання (для першого прогону)
-  python3 run.py report           таблиця найкращого з бази
-  python3 run.py report --all     разом із відсіяними
-  python3 run.py stats            що в базі загалом
+  python3 run.py collect          one pass: collect, score, send what is new
+  python3 run.py collect --quiet  the same, without sending (for the first run)
+  python3 run.py report           table of the best listings in the database
+  python3 run.py report --all     including rejected ones
+  python3 run.py stats            database overview
 """
 import argparse
 import os
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _find(name, env_var):
-    """Шукає файл: змінна оточення → поточна тека → корінь проєкту."""
+    """Find a file: environment variable → current directory → project root."""
     override = os.environ.get(env_var)
     if override:
         return Path(override)
@@ -33,7 +33,7 @@ ENV_FILE = _find(".env", "FLAT_HUNT_ENV")
 
 
 def load_env():
-    """Читає .env у os.environ. Файл у .gitignore і в чат не потрапляє."""
+    """Load .env into os.environ. The file is in .gitignore and never ends up in a chat."""
     if not ENV_FILE.exists():
         return
     for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
@@ -45,8 +45,8 @@ def load_env():
 
 
 def _from_env(value):
-    """`${VAR}` у config.yaml → значення змінної. Незадана змінна дає порожній
-    рядок, а не буквальне `${VAR}`, яке пішло б у запит як справжній chat_id."""
+    """`${VAR}` in config.yaml → the variable's value. An unset variable gives an empty
+    string, not a literal `${VAR}` that would go into a request as a real chat_id."""
     value = os.path.expandvars(str(value or ""))
     return "" if "${" in value else value
 
@@ -55,21 +55,21 @@ def load_config():
     load_env()
     with open(CONFIG, encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh)
-    # Особисте (chat_id, пошта) живе в .env, а в yaml лише посилання на нього
+    # Personal data (chat_id, email) lives in .env; the yaml only references it
     cfg["geo"]["contact_email"] = _from_env(cfg["geo"].get("contact_email"))
     for who in cfg["notify"].get("recipients") or []:
         who["chat_id"] = _from_env(who.get("chat_id"))
-    # Секрети завжди беруться з оточення й перекривають yaml
+    # Secrets always come from the environment and override the yaml
     cfg["notify"]["telegram_token"] = os.environ.get("TELEGRAM_TOKEN", "")
-    # Запасний одержувач із .env, якщо в config.yaml список порожній
+    # Fallback recipient from .env if the list in config.yaml is empty
     fallback = os.environ.get("TELEGRAM_CHAT_ID", "")
     cfg["notify"]["telegram_chat_id"] = fallback
     if not cfg["notify"].get("recipients") and fallback:
         cfg["notify"]["recipients"] = [{"name": "основний", "chat_id": fallback}]
     cfg["llm"] = {
         "gemini_key": os.environ.get("GEMINI_API_KEY", ""),
-        # gemini-3.7-flash — найновіша Flash (13.08.2026); у tier 1 це
-        # 1K RPM / 2M TPM / 10K RPD, тобто з великим запасом під наші ~10 на добу
+        # gemini-3.7-flash is the newest Flash (13.08.2026); on tier 1 it is
+        # 1K RPM / 2M TPM / 10K RPD, a large margin over the ~10 a day needed here
         "model": os.environ.get("GEMINI_MODEL", "gemini-3.7-flash"),
     }
     return cfg
@@ -85,8 +85,8 @@ def cmd_collect(args):
         if got_ads or got_geo:
             print(f"mongo pull: {got_ads} sent-marks, {got_geo} geocache")
     elif sync.configured():
-        # Мовчазна деградація тут найгірша: спільний стан відвалюється,
-        # а дізнаєшся про це з подвійних сповіщень
+        # Silent degradation is the worst case here: the shared state drops
+        # off, and the only sign is duplicate notifications
         print("WARNING: MONGODB_URI is set but mongo is unreachable — "
               "running without shared state")
 
@@ -107,14 +107,14 @@ def cmd_collect(args):
             print(f"[{search['key']}] olx fetch failed: {exc}")
             store.log_run(conn, "olx", 0, 0, 0, f"{search['key']}: {exc}")
 
-    # Повний обхід ЛУНа — раз на годину; лише після нього список
-    # оголошень повний настільки, щоб судити про зникнення.
+    # A full LUN crawl runs once an hour; only after it is the listing set
+    # complete enough to judge disappearance.
     deep = datetime.now().astimezone().minute < 10
     try:
-        # Повний обхід ЛУНа — це пʼятдесят запитів і три хвилини, тож
-        # раз на годину. Решту проходів вистачає перших сторінок: нове
-        # зʼявляється зверху, а глибина потрібна лише щоб не проґавити
-        # те, що ми ще жодного разу не бачили.
+        # A full LUN crawl is fifty requests and three minutes, so it runs
+        # once an hour. Other passes only need the first pages: new listings
+        # appear at the top, and depth is needed only to avoid missing
+        # something that has never been seen yet.
         found = lun.collect(cfg["searches"], cfg,
                             max_pages=25 if deep else 3,
                             delay=1.5 if deep else 1.0)
@@ -125,8 +125,8 @@ def cmd_collect(args):
         print(f"[lun] fetch failed: {exc}")
         store.log_run(conn, "lun", 0, 0, 0, str(exc))
 
-    # DIM.RIA має власний годинник: безкоштовний ключ дає лише 1000
-    # запитів на місяць, а збирач прокидається кожні десять хвилин.
+    # DIM.RIA runs on its own clock: the free key allows only 1000
+    # requests a month, and the collector wakes every ten minutes.
     ria_cfg = cfg.get("dimria") or {}
     ria_live = {}
     if ria_cfg.get("enabled", True) and budget.due(conn, dimria.SERVICE,
@@ -155,15 +155,14 @@ def cmd_collect(args):
         ).fetchall()}
 
         for ad in ads:
-            # Збирач знає лише те, що віддав OLX. Адресу, знайдену моделлю,
-            # і пораховану відстань він не знає — а locate без них скочується
-            # на центр району й записує гіршу точність поверх кращої.
-            # Тому спершу підкладаємо вже відоме.
+            # The collector only knows what OLX returned. It does not know the
+            # address found by the model or the computed distance, and without
+            # them locate falls back to the district centre and writes worse
+            # precision over better. So what is already known is filled in first.
             prev = known.get(ad["id"])
-            # Але джерелу з власними координатами підкладати збережене
-            # не можна: воно знає адресу краще за нас, і саме через цей
-            # перезапис виправлення точки інакше не дійшло б до вже
-            # наявних рядків.
+            # But a source with its own coordinates must not get the stored
+            # values: it knows the address better, and with this overwrite a
+            # corrected point would never reach rows that already exist.
             if ad.get("coords_from_source"):
                 prev = None
             if prev is not None and prev["street"]:
@@ -182,18 +181,18 @@ def cmd_collect(args):
                 new_here += 1
         conn.commit()
 
-        # Оголошення, яких більше немає у видачі, після двох пропусків
-        # вважаємо знятими. Робимо це лише для конфігурацій, які зібрались
-        # успішно: інакше збій мережі позначив би зниклим геть усе.
-        # ЛУН теж треба перевіряти на зникнення, але кожен збирач
-        # відповідає лише за свої джерела
+        # Listings missing from the results for two passes are treated as
+        # removed. Only for configs that were collected successfully:
+        # otherwise a network failure would mark everything as gone.
+        # LUN needs the disappearance check too, but each collector is
+        # responsible only for its own sources
         if label == "lun":
-            # Тільки після повного обходу. Неглибокий прохід бачить три
-            # сторінки зі ста оголошень, і решту записав би у зниклі:
-            # двох таких проходів досить, щоб між годинними глибокими
-            # обходами більшість ЛУНа була прихована від розсилки.
-            # І рахувати треба окремо по кожній конфігурації — у пакеті
-            # ЛУНа перемішані обидві, а раніше бралась лише перша.
+            # Only after a full crawl. A shallow pass sees three pages out of
+            # a hundred listings and would mark the rest as gone: two such
+            # passes are enough to hide most of LUN from delivery between
+            # the hourly deep crawls.
+            # And it must be counted per config: the LUN batch mixes both,
+            # and previously only the first one was taken.
             if deep and ads:
                 by_key = {}
                 for ad in ads:
@@ -214,20 +213,20 @@ def cmd_collect(args):
         if label != "dimria":
             print(f"[{label}] fetched {len(ads)}, new {new_here}")
 
-    # DIM.RIA рахуємо окремо: деталі ми беремо лише для нових оголошень,
-    # тож пакет — це не вся видача, і мітити зниклим за ним не можна.
-    # Зате пошук уже повернув повний список живих ідентифікаторів, і за
-    # ним зникнення видно безкоштовно.
+    # DIM.RIA is handled separately: details are fetched only for new
+    # listings, so the batch is not the full result set and cannot be used
+    # to mark listings as gone. The search, however, already returned the
+    # full list of live ids, which shows disappearance for free.
     for search_key, live in ria_live.items():
         if not live:
-            continue  # порожня відповідь — це збій, а не зникнення всієї видачі
+            continue  # an empty response is a failure, not the whole result set vanishing
         gone = store.mark_missing(conn, search_key, live)
         if gone:
             print(f"[dimria] gone from dom.ria: {gone}")
         conn.commit()
 
-    # Розбір описів моделлю: вулиця там, де регекс не впорався, плюс
-    # комісія, комуналка й обмеження — усе це живе тільки у вільному тексті
+    # Model parsing of descriptions: the street where the regex failed, plus
+    # agent fee, utilities and restrictions, all of which live only in free text
     if llm.enabled(cfg):
         done, streets = llm.enrich_pending(conn, cfg, limit=args.llm_limit)
         if done:
@@ -241,13 +240,14 @@ def cmd_collect(args):
                              (ad["score"], ad["rejected"], ad["real_cost"], ad["id"]))
             conn.commit()
 
-    # Адреси, які знайшла модель, ще не геокодовані: гео працює під час
-    # збору, а модель розбирає описи після нього. Без цього кроку
-    # оголошення з адресою від моделі назавжди лишалось без хвилин ходьби.
-    # Не лише ті, у кого координат немає зовсім: запасна прив'язка до
-    # центру району теж записує lat, і без цієї умови точна адреса,
-    # знайдена моделлю, ніколи б не геокодувалась — район назавжди
-    # заблокував би вулицю.
+    # Addresses found by the model are not geocoded yet: geo runs during
+    # collection, and the model parses descriptions after it. Without this
+    # step a listing with a model-found address stayed without walking
+    # minutes forever.
+    # Not only those with no coordinates at all: the district-centre
+    # fallback also writes lat, and without this condition a precise address
+    # found by the model would never be geocoded, the district would block
+    # the street forever.
     pending_geo = conn.execute(
         """SELECT * FROM ads WHERE street IS NOT NULL
            AND (lat IS NULL OR ifnull(street_conf,'') = 'район')
@@ -256,7 +256,7 @@ def cmd_collect(args):
     located = 0
     for row in pending_geo:
         ad = dict(row)
-        ad["lat"] = ad["lon"] = ad["walk_min"] = None   # інакше стара точка лишиться
+        ad["lat"] = ad["lon"] = ad["walk_min"] = None   # otherwise the old point would stay
         geo.locate(conn, ad, cfg)
         if ad.get("lat"):
             score.evaluate(ad, cfg)
@@ -274,10 +274,10 @@ def cmd_collect(args):
     photo.fill_missing(conn, limit=60)
     store.refresh_market_signals(conn)
 
-    # Переоцінка після всіх збагачень. Порядок тут принциповий: вік
-    # оголошення, дані від моделі й хеші фото зʼявляються вже після
-    # першої оцінки, тож без цього проходу відсів «висить понад рік»
-    # не спрацював би на новому оголошенні жодного разу.
+    # Rescoring after all enrichment. The order matters: listing age, model
+    # data and photo hashes appear only after the first scoring, so without
+    # this pass the "listed for over a year" filter would never fire on a
+    # new listing.
     rescored = 0
     for row in conn.execute("SELECT * FROM ads").fetchall():
         ad = dict(row)
@@ -307,8 +307,8 @@ def cmd_collect(args):
     if stolen:
         print(f"suspected stolen photos: {stolen}")
 
-    # Саме тут, а не раніше: злиття дублів щойно могло дати канону
-    # точніші координати, і відстань треба рахувати вже від них.
+    # Here and not earlier: merging duplicates may have just given the
+    # canonical listing better coordinates, and distance must be computed from them.
     stale = conn.execute(
         "SELECT id, lat, lon FROM ads WHERE lat IS NOT NULL AND dist_km IS NULL LIMIT 80"
     ).fetchall()
@@ -354,12 +354,12 @@ def cmd_collect(args):
 
 
 def recipients(cfg):
-    """Одержувачі з config.yaml. Порожні chat_id ігноруються."""
+    """Recipients from config.yaml. Empty chat_id entries are ignored."""
     return [r for r in (cfg["notify"].get("recipients") or []) if r.get("chat_id")]
 
 
 def deliver(cfg, conn):
-    """Розсилає кожному його добірку. У кожного свої фільтри."""
+    """Send each recipient their own selection. Each has their own filters."""
     default_min = cfg["notify"]["min_score"]
     sent_total = 0
     for who in recipients(cfg):
@@ -367,9 +367,9 @@ def deliver(cfg, conn):
         if not pending:
             continue
 
-        # ЛУН показує оголошення, які першоджерело вже зняло: три мертві
-        # посилання дійшли до людини, поки лічильник пропусків мовчав.
-        # Тому перед надсиланням посилання перевіряється.
+        # LUN shows listings that the original source has already removed:
+        # three dead links reached the user while the miss counter stayed
+        # silent. So the link is checked before sending.
         pending, dead = alive.prune(conn, pending, store.mark_gone)
         if dead:
             print(f"[{who['name']}] dead links skipped: {dead}")
@@ -391,7 +391,7 @@ def deliver(cfg, conn):
 
 
 def cmd_report(args):
-    load_config()  # заради .env: шлях до бази може бути задано там
+    load_config()  # for .env: the database path may be set there
     conn = store.connect()
     where = "" if args.all else "WHERE rejected IS NULL AND dup_of IS NULL"
     rows = conn.execute(
@@ -428,7 +428,7 @@ def cmd_report(args):
 
 
 def cmd_chatid(args):
-    """Знаходить chat_id і дописує його в .env. Спершу напиши боту будь-що."""
+    """Find the chat_id and append it to .env. Send the bot any message first."""
     import json
     import urllib.request
 
@@ -466,7 +466,7 @@ def cmd_chatid(args):
 
 
 def cmd_test(args):
-    """Надсилає найкращий варіант із бази як пробну картку."""
+    """Send the best listing from the database as a test card."""
     cfg = load_config()
     conn = store.connect()
     row = conn.execute(
@@ -482,11 +482,11 @@ def cmd_test(args):
 
 
 def cmd_watch(args):
-    """Нескінченний цикл для контейнера: збирає з інтервалом і шле нове."""
+    """Endless loop for the container: collect at an interval and send what is new."""
     import threading
     import time
 
-    window = "цілодобово" if args.force else "робоче вікно з config.yaml"
+    window = "around the clock" if args.force else "active hours from config.yaml"
     print(f"watch: interval {args.interval}s, {window}", flush=True)
 
     cfg = load_config()
@@ -496,21 +496,21 @@ def cmd_watch(args):
         print("buttons: listening in a separate thread", flush=True)
     while True:
         started = time.time()
-        # Без мітки часу неможливо зрозуміти, чому оголошення дійшло
-        # за двадцять хвилин замість десяти: чи то прохід затягнувся,
-        # чи то OLX показав його в видачі не одразу
+        # Without a timestamp there is no way to tell why a listing arrived
+        # in twenty minutes instead of ten: whether the pass ran long, or
+        # OLX did not show it in the results right away
         print(f"\n--- pass {datetime.now().astimezone():%H:%M:%S} ---", flush=True)
         try:
             cmd_collect(argparse.Namespace(
                 quiet=args.quiet, force=args.force, seed=False, llm_limit=args.llm_limit))
-        except Exception as exc:  # цикл не має падати через одну помилку мережі
+        except Exception as exc:  # the loop must not die because of one network error
             print(f"pass failed: {exc}", flush=True)
         sleep_for = max(60, args.interval - (time.time() - started))
         time.sleep(sleep_for)
 
 
 def cmd_sync(args):
-    """Ручна синхронізація з Mongo в обидва боки."""
+    """Manual two-way sync with Mongo."""
     load_config()
     conn = store.connect()
     cli = sync.client()
@@ -524,7 +524,7 @@ def cmd_sync(args):
 
 
 def cmd_doctor(args):
-    """Перевірка оточення: що працює, що ні і чому."""
+    """Environment check: what works, what does not, and why."""
     cfg = load_config()
     print("=== Mongo ===")
     for line in sync.diagnose():
@@ -543,11 +543,11 @@ def cmd_doctor(args):
     used = budget.spent(conn, dimria.SERVICE, budget._month_start())
     last = budget.last_spend(conn, dimria.SERVICE)
     print(f"  key set: {bool(os.environ.get('RIA_API_KEY'))} | enabled: {ria.get('enabled', True)}")
-    # Їхній безкоштовний тариф — 1000 на місяць і 30 на годину, а
-    # перевищення блокує ключ, тож рахуємо з запасом
+    # Their free tier is 1000 a month and 30 an hour, and going over
+    # blocks the key, so the caps leave a margin
     print(f"  quota: {used}/{monthly} used this month, {month_left} left "
           f"({hour_left} left this hour)")
-    print(f"  last request: {last or 'ніколи'} | interval: {ria.get('every_hours', 6)} h")
+    print(f"  last request: {last or 'never'} | interval: {ria.get('every_hours', 6)} h")
     print("\n=== Database ===")
     print(f"  file: {store.DB_PATH}")
     print(f"  ads: {conn.execute('SELECT count(*) FROM ads').fetchone()[0]}")
@@ -584,10 +584,10 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("collect")
-    c.add_argument("--quiet", action="store_true", help="не надсилати в Telegram")
-    c.add_argument("--force", action="store_true", help="ігнорувати робоче вікно")
-    c.add_argument("--seed", action="store_true", help="позначити наявне як переглянуте, нічого не слати")
-    c.add_argument("--llm-limit", type=int, default=40, help="скільки описів розбирати моделлю за прохід")
+    c.add_argument("--quiet", action="store_true", help="do not send to Telegram")
+    c.add_argument("--force", action="store_true", help="ignore active hours")
+    c.add_argument("--seed", action="store_true", help="mark existing listings as seen, send nothing")
+    c.add_argument("--llm-limit", type=int, default=40, help="how many descriptions the model parses per pass")
     c.set_defaults(func=cmd_collect)
 
     r = sub.add_parser("report")
@@ -595,25 +595,25 @@ def main():
     r.add_argument("--limit", type=int, default=40)
     r.set_defaults(func=cmd_report)
 
-    d = sub.add_parser("doctor", help="перевірити оточення й підключення")
+    d = sub.add_parser("doctor", help="check the environment and connections")
     d.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("stats")
     s.set_defaults(func=cmd_stats)
 
-    ci = sub.add_parser("chatid", help="знайти chat_id і записати в .env")
+    ci = sub.add_parser("chatid", help="find the chat_id and write it to .env")
     ci.set_defaults(func=cmd_chatid)
 
-    t = sub.add_parser("test", help="надіслати пробну картку в Telegram")
+    t = sub.add_parser("test", help="send a test card to Telegram")
     t.set_defaults(func=cmd_test)
 
-    sy = sub.add_parser("sync", help="синхронізувати стан з MongoDB")
+    sy = sub.add_parser("sync", help="sync state with MongoDB")
     sy.set_defaults(func=cmd_sync)
 
-    w = sub.add_parser("watch", help="нескінченний цикл (для контейнера)")
-    w.add_argument("--interval", type=int, default=600, help="секунд між проходами")
-    w.add_argument("--force", action="store_true", help="ігнорувати робоче вікно")
-    w.add_argument("--quiet", action="store_true", help="збирати, але не слати")
+    w = sub.add_parser("watch", help="endless loop (for the container)")
+    w.add_argument("--interval", type=int, default=600, help="seconds between passes")
+    w.add_argument("--force", action="store_true", help="ignore active hours")
+    w.add_argument("--quiet", action="store_true", help="collect, but do not send")
     w.add_argument("--llm-limit", type=int, default=40)
     w.set_defaults(func=cmd_watch)
 

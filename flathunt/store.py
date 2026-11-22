@@ -1,4 +1,4 @@
-"""SQLite-сховище оголошень і кеш геокодування."""
+"""SQLite storage for listings and the geocoding cache."""
 import os
 import re
 import sqlite3
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import budget
 
-# У контейнері вказуємо FLAT_HUNT_DB=/data/flats.db, щоб база жила в томі
+# In the container FLAT_HUNT_DB=/data/flats.db is set, so the database lives in the volume
 DB_PATH = Path(os.environ.get("FLAT_HUNT_DB")
                 or Path(__file__).resolve().parent.parent / "flats.db")
 
@@ -103,7 +103,7 @@ FIELDS = [
 ]
 
 
-# Поля, де None означає «скасувати», а не «не знаю»
+# Fields where None means "clear", not "unknown"
 CLEARABLE = {"rejected", "risk_level", "risk_flags", "dup_of", "price_drop",
              "price_prev", "source_group", "layout_status"}
 
@@ -122,7 +122,7 @@ def connect(path=DB_PATH):
 
 
 def _migrate(conn):
-    """Доліває колонки, яких бракує у вже наявній базі."""
+    """Add columns missing from an existing database."""
     have = {r["name"] for r in conn.execute("PRAGMA table_info(ads)")}
     for column, decl in (
         ("user_created", "TEXT"), ("user_verified", "TEXT"),
@@ -145,20 +145,21 @@ def columns(conn):
 
 
 def upsert(conn, ad):
-    """Оновлює лише ті колонки, які реально прийшли в ad, і ніколи не
-    затирає вже відоме порожнім.
+    """Update only the columns actually present in ad, and never overwrite
+    something already known with an empty value.
 
-    Друга умова виявилась критичною. Збирач будує свіжий обʼєкт, у якому
-    немає нічого, крім даних OLX. Адресу, знайдену моделлю, він не знає,
-    тож у ньому street = None — і цей None затирав збережену адресу.
-    Наступного проходу модель уже не викликалась через llm_done = 1,
-    і адреса зникала назавжди. Квартиру на Менцинського це з'їдало двічі.
+    The second condition turned out to be critical. The collector builds a
+    fresh object with nothing but OLX data. It does not know the address
+    found by the model, so street = None there, and that None overwrote the
+    stored address. On the next pass the model was not called again because
+    of llm_done = 1, and the address was lost for good. This ate the flat on
+    Mentsynskoho twice.
     """
     known = columns(conn)
     present = [k for k in ad if k in known and k != "id"]
-    # Порожнє значення не має права стирати непорожнє — крім полів, де
-    # порожнеча і є рішенням: оголошення перестало бути відсіяним, ризик
-    # знявся, дубль розкле́ївся. Там None мусить записатись.
+    # An empty value must not erase a non-empty one, except for fields where
+    # emptiness is the decision itself: the listing is no longer rejected,
+    # the risk is gone, the duplicate came apart. There None must be written.
     present = [k for k in present if ad[k] is not None or k in CLEARABLE]
 
     is_new = conn.execute("SELECT 1 FROM ads WHERE id = ?", (ad["id"],)).fetchone() is None
@@ -179,16 +180,16 @@ def upsert(conn, ad):
 
 
 def mark_missing(conn, search_key, ads, threshold=2):
-    """Позначає оголошення, які зникли з видачі.
+    """Mark listings that have disappeared from the results.
 
-    Область дії — пара «конфігурація + джерело», і це принципово.
-    Перша версія рахувала пропуски лише за конфігурацією, тож прохід
-    по OLX нараховував пропуск усім оголошенням ЛУНа: вони мають ті
-    самі r1 та r2, але в результатах OLX їх, звісно, немає. За два
-    проходи ціле нове джерело помирало повністю.
+    The scope is the "config + source" pair, and that is essential. The
+    first version counted misses by config only, so an OLX pass gave a miss
+    to every LUN listing: they have the same r1 and r2, but of course they
+    are not in the OLX results. Within two passes a whole new source died
+    completely.
 
-    Обережність із порогом теж принципова: одна мережева помилка не
-    має ховати пів бази, тому потрібні дві поспіль невдалі появи.
+    Caution with the threshold is essential too: one network error must not
+    hide half the database, so two consecutive misses are required.
     """
     if not ads:
         return 0
@@ -204,10 +205,9 @@ def mark_missing(conn, search_key, ads, threshold=2):
             WHERE search_key = ? AND source IN ({src}) AND id NOT IN ({marks})""",
         [search_key, *sources, *seen_ids],
     )
-    # Зникнення живе в окремій колонці misses, а не в rejected. Перша
-    # версія писала його саме туди — і крок переоцінки, який щопроходу
-    # перераховує rejected, стирав позначку через хвилину після того,
-    # як вона зʼявилась.
+    # Disappearance lives in a separate misses column, not in rejected. The
+    # first version wrote it there, and the rescoring step, which recomputes
+    # rejected on every pass, erased the mark a minute after it appeared.
     return conn.execute(
         f"""SELECT count(*) FROM ads WHERE search_key = ? AND source IN ({src})
             AND ifnull(misses, 0) >= ?""",
@@ -219,17 +219,17 @@ MISS_LIMIT = 2
 
 
 def mark_gone(conn, ad_id):
-    """Виводить оголошення зі списків, не чіпаючи rejected."""
+    """Take a listing out of the lists without touching rejected."""
     conn.execute("UPDATE ads SET misses = ? WHERE id = ?", (MISS_LIMIT, ad_id))
 
 
 def gone_clause(alias="a"):
-    """Умова «оголошення ще у видачі» для запитів."""
+    """The "listing is still in the results" condition for queries."""
     return f"ifnull({alias}.misses, 0) < {MISS_LIMIT}"
 
 
 def _norm_street(street):
-    """«вул. Генерала Чупринки, 59» і «Чупринки 59» мають збігтися."""
+    """"вул. Генерала Чупринки, 59" and "Чупринки 59" must match."""
     if not street:
         return None
     s = street.lower().replace("’", "'").replace("`", "'")
@@ -241,9 +241,9 @@ def _norm_street(street):
 
 
 def _fingerprint(row):
-    """Ключ об'єкта, стійкий до джерела й дрібних розбіжностей у ціні."""
+    """Property key, robust to the source and small price differences."""
     return (
-        round((row["price"] or 0) / 500),      # крок 500 грн: агенції округлюють по-різному
+        round((row["price"] or 0) / 500),      # 500 UAH step: agencies round differently
         round(row["area"] or 0),
         row["floor"],
         _norm_street(row["street"]),
@@ -251,7 +251,7 @@ def _fingerprint(row):
 
 
 def _norm_url(url):
-    """Однакове оголошення з різних джерел має однакове посилання."""
+    """The same listing from different sources has the same link."""
     if not url:
         return None
     u = url.split("?")[0].rstrip("/").lower()
@@ -259,21 +259,21 @@ def _norm_url(url):
     return u or None
 
 
-# Поля, які канонічне оголошення переймає з дубля, якщо в нього їх немає.
-# Дедуплікація не має бути втратою: копія з іншого джерела часто знає
-# те, чого не знає оригінал. Виміряно на живій базі — двадцять три
-# пари з тридцяти чотирьох втрачали категорії фото, дві телефон.
+# Fields the canonical listing takes from a duplicate if it lacks them.
+# Deduplication must not lose data: a copy from another source often knows
+# what the original does not. Measured on the live database: twenty-three
+# pairs out of thirty-four lost photo categories, two lost the phone.
 INHERIT = ("phone", "photo_rooms", "commission", "utilities", "backup_power",
            "deposit", "min_term", "area", "floor", "total_floors", "renovation")
 
-# Точність адреси за спаданням: координати від самого джерела кращі
-# за нашу здогадку по середині вулиці.
+# Address precision in decreasing order: coordinates from the source itself
+# beat a guess at the middle of the street.
 CONF_RANK = {"вул+буд": 4, "модель+буд": 3, "вул": 2, "модель": 2,
              "сумнівно": 1, "район": 0}
 
 
 def merge_from_duplicate(conn, canonical_id, dup_id):
-    """Переносить у канон те, чого в ньому немає, і кращі координати."""
+    """Copy into the canonical listing what it lacks, plus better coordinates."""
     can = conn.execute("SELECT * FROM ads WHERE id = ?", (canonical_id,)).fetchone()
     dup = conn.execute("SELECT * FROM ads WHERE id = ?", (dup_id,)).fetchone()
     if can is None or dup is None:
@@ -281,7 +281,7 @@ def merge_from_duplicate(conn, canonical_id, dup_id):
 
     updates = {f: dup[f] for f in INHERIT if dup[f] is not None and can[f] is None}
 
-    # Координати переймаємо лише коли копія знає адресу точніше
+    # Coordinates are taken only when the copy knows the address more precisely
     if dup["lat"] is not None and CONF_RANK.get(dup["street_conf"], 0) > CONF_RANK.get(can["street_conf"], 0):
         updates.update({"lat": dup["lat"], "lon": dup["lon"],
                         "street_conf": dup["street_conf"],
@@ -297,11 +297,11 @@ def merge_from_duplicate(conn, canonical_id, dup_id):
 
 
 def sweep_by_url(conn):
-    """Склеює те, що прийшло двома шляхами: напряму з OLX і через ЛУН.
+    """Merge what arrived two ways: directly from OLX and via LUN.
 
-    Відбиток за адресою тут не працює: у карток ЛУНа, що походять з OLX,
-    поле header — це заголовок оголошення, а не вулиця, тож адреси немає
-    зовсім. Зате посилання те саме.
+    An address fingerprint does not work here: for LUN cards that originate
+    from OLX, the header field is the listing title, not the street, so there
+    is no address at all. The link, however, is the same.
     """
     groups = {}
     for r in conn.execute("SELECT id, url, source, first_seen FROM ads WHERE url IS NOT NULL"):
@@ -313,7 +313,7 @@ def sweep_by_url(conn):
     for members in groups.values():
         if len(members) < 2:
             continue
-        # первинне джерело попереду: у нашого збирача OLX більше полів
+        # Primary source first: the OLX collector has more fields
         members.sort(key=lambda r: (r["source"] not in ("olx", "dimria"), r["first_seen"] or ""))
         canonical = members[0]
         conn.execute("UPDATE ads SET dup_of = NULL WHERE id = ?", (canonical["id"],))
@@ -328,10 +328,10 @@ def sweep_by_url(conn):
 
 
 def sweep_duplicates(conn):
-    """Позначає повтори по всій базі, зокрема між різними джерелами.
+    """Mark repeats across the whole database, including across sources.
 
-    Канонічним лишається оголошення від власника — саме воно без комісії.
-    Якщо власника серед клонів немає, беремо найстаріше.
+    The owner's listing stays canonical, since it is the one without a fee.
+    If there is no owner among the clones, the oldest one is taken.
     """
     rows = conn.execute(
         """SELECT id, price, area, floor, street, first_seen, is_business, source FROM ads
@@ -346,7 +346,7 @@ def sweep_duplicates(conn):
 
     marked = 0
     for members in groups.values():
-        # власник попереду, далі за давністю появи
+        # Owner first, then by first appearance
         members.sort(key=lambda r: (r["is_business"] or 0, r["first_seen"] or ""))
         canonical = members[0]
         conn.execute("UPDATE ads SET dup_of = NULL WHERE id = ?", (canonical["id"],))
@@ -378,16 +378,16 @@ def geocache_put(conn, q, lat, lon, display):
 
 
 def pending_for(conn, recipient, default_min_score):
-    """Що ще не пішло саме цьому одержувачу, з урахуванням його фільтрів."""
+    """What has not yet gone to this particular recipient, respecting their filters."""
     keys = recipient.get("searches") or []
     min_score = recipient.get("min_score", default_min_score)
     params = [recipient["chat_id"], min_score]
 
-    # Високий ризик у розсилку не потрапляє взагалі. Раніше він лише
-    # знижував бал, і оголошення з високим ризиком могло перелізти поріг
-    # — так у чат пішли дві квартири з групи в чотири від акаунта,
-    # створеного того ж дня. Поріг означає «варте твого часу», а таке
-    # за визначенням не варте. У report вони лишаються видимими.
+    # High risk is never delivered. It used to only lower the score, and a
+    # high-risk listing could still clear the threshold: that is how two flats
+    # from a group of four by an account created the same day reached the
+    # chat. The threshold means "worth your time", and such a listing by
+    # definition is not. They stay visible in report.
     sql = f"""SELECT a.* FROM ads a
              WHERE a.rejected IS NULL AND a.dup_of IS NULL
                AND {gone_clause('a')}
@@ -402,8 +402,8 @@ def pending_for(conn, recipient, default_min_score):
 
     walk_cap = recipient.get("max_walk_min")
     if walk_cap:
-        # невідомий час ходьби не відсіюємо — краще зайва картка, ніж проґавлений варіант
-        # приблизна точка за районом рахується як «невідомо»
+        # Unknown walking time is not filtered out: an extra card is better than a missed flat
+        # An approximate district point counts as "unknown"
         sql += " AND (a.walk_min IS NULL OR ifnull(a.street_conf,'') = 'район' OR a.walk_min <= ?)"
         params.append(walk_cap)
 
@@ -419,7 +419,7 @@ def mark_sent(conn, ad_id, chat_id):
 
 
 def seed_notifications(conn, chat_ids):
-    """Позначає весь наявний бекленг як надісланий усім одержувачам."""
+    """Mark the whole existing backlog as sent to all recipients."""
     ids = [r["id"] for r in conn.execute("SELECT id FROM ads")]
     for ad_id in ids:
         for chat_id in chat_ids:
@@ -428,7 +428,7 @@ def seed_notifications(conn, chat_ids):
 
 
 def record_price(conn, ad_id, price):
-    """Знімок ціни. Повертає попередню ціну, якщо вона змінилась."""
+    """Price snapshot. Returns the previous price if it changed."""
     if price is None:
         return None
     prev = conn.execute(
@@ -446,10 +446,10 @@ def record_price(conn, ad_id, price):
 
 
 def refresh_market_signals(conn):
-    """Проставляє падіння ціни й скільки днів висить — по всій базі.
+    """Set price drops and days listed across the whole database.
 
-    Довго висить = або переоцінене, або має ваду, яку не видно з фото.
-    Падіння ціни навпаки: власник поступливий, є з чим іти торгуватись.
+    Listed for long = either overpriced or has a flaw the photos do not show.
+    A price drop is the opposite: the owner is flexible, there is room to bargain.
     """
     updated = 0
     for row in conn.execute("SELECT id, first_seen, created_time FROM ads").fetchall():
@@ -464,7 +464,7 @@ def refresh_market_signals(conn):
 
 
 def market_signals(conn, ad_id, first_seen):
-    """Сигнали з історії: падіння ціни й скільки висить."""
+    """Signals from history: price drop and how long it has been listed."""
     rows = conn.execute(
         "SELECT price, ts FROM price_history WHERE ad_id = ? ORDER BY ts", (ad_id,)
     ).fetchall()

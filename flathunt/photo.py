@@ -1,15 +1,16 @@
-"""Перцептивний хеш першого фото.
+"""Perceptual hash of the first photo.
 
-Ключ «ціна + площа + вулиця» не ловить усього: агенція може подати ту
-саму квартиру з іншою ціною, округленою площею й без адреси. Фото при
-цьому лишаються ті самі.
+The "price + area + street" key does not catch everything: an agency can
+post the same flat with a different price, a rounded area and no address.
+The photos stay the same.
 
-Другий зиск — ознака шахрайства: ті самі знімки в оголошеннях за
-різними адресами означають, що фото десь узяті, а квартири може й не бути.
+The second benefit is a fraud signal: the same pictures in listings at
+different addresses mean the photos were taken from somewhere, and the
+flat may not exist at all.
 
-Хеш рахується різницевий (dHash), 64 біти: зменшуємо до 9x8 у сірому
-й порівнюємо сусідні пікселі по рядку. Стійкий до перестиснення
-й зміни розміру, чого нам і треба.
+The hash is a difference hash (dHash), 64 bits: shrink to 9x8 grayscale
+and compare neighbouring pixels along each row. It survives recompression
+and resizing, which is exactly what is needed.
 """
 import io
 
@@ -19,7 +20,7 @@ HASH_SIZE = 8
 
 
 def dhash(image):
-    """64-бітний різницевий хеш у вигляді hex-рядка."""
+    """64-bit difference hash as a hex string."""
     small = image.convert("L").resize((HASH_SIZE + 1, HASH_SIZE))
     pixels = list(small.getdata())
     bits = 0
@@ -49,7 +50,7 @@ def hash_url(url, timeout=20):
 
 
 def distance(a, b):
-    """Скільки біт відрізняється. До 6 — практично те саме фото."""
+    """How many bits differ. Up to 6 is practically the same photo."""
     if not a or not b:
         return 64
     return (int(a, 16) ^ int(b, 16)).bit_count()
@@ -59,7 +60,7 @@ SAME = 6
 
 
 def fill_missing(conn, limit=60):
-    """Рахує хеші там, де їх ще немає."""
+    """Compute hashes where they are still missing."""
     rows = conn.execute(
         """SELECT id, photo_url FROM ads
            WHERE photo_hash IS NULL AND photo_url IS NOT NULL
@@ -77,9 +78,9 @@ def fill_missing(conn, limit=60):
 
 
 def group_by_photo(conn):
-    """Знаходить оголошення з однаковими фото.
+    """Find listings with identical photos.
 
-    Повертає (кількість позначених дублів, кількість підозр на крадені фото).
+    Returns (number of duplicates marked, number of suspected stolen photos).
     """
     rows = conn.execute(
         """SELECT id, photo_hash, street, price, first_seen, is_business, risk_flags
@@ -99,13 +100,14 @@ def group_by_photo(conn):
     from . import store
 
     def really_different(cluster):
-        """Чи це справді різні об'єкти, а не різне написання однієї адреси.
+        """Whether these are really different flats, not one address spelled differently.
 
-        «Крип'якевича» з іншим символом апострофа нормалізація склеює.
-        А от «Шалом Алейхема» і «Шолома-Алейхема» — та сама вулиця, але
-        нормалізація тут безсила. Рятує ціна: коли фото збігаються й ціна
-        та сама до гривні, це одне оголошення, подане двічі. Крадій фото
-        навпаки ставить свою ціну, зазвичай нижчу за ринок.
+        Normalisation merges "Крип'якевича" written with a different
+        apostrophe. But "Шалом Алейхема" and "Шолома-Алейхема" are the same
+        street, and normalisation cannot help there. The price saves it: when
+        the photos match and the price is the same to the hryvnia, it is one
+        listing posted twice. A photo thief, on the contrary, sets his own
+        price, usually below the market.
         """
         prices = {c["price"] for c in cluster if c["price"]}
         if len(prices) == 1:
@@ -129,7 +131,7 @@ def group_by_photo(conn):
         canonical = cluster[0]
 
         if really_different(cluster):
-            # Ті самі фото на різних адресах — фото звідкись узяті
+            # The same photos at different addresses: the photos were taken from elsewhere
             for row in cluster:
                 flags = row["risk_flags"]
                 mark = "ті самі фото на іншій адресі"

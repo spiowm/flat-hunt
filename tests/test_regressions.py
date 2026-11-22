@@ -310,7 +310,7 @@ def test_booking_alone_is_not_a_prepayment_demand():
 # DIM.RIA: every field below was mapped wrong before the API was ever called
 # --------------------------------------------------------------------------
 
-# Скорочений реальний відповідь info/34701240, знята з живого API
+# A trimmed real info/34701240 response, captured from the live API
 RIA_ITEM = {
     "realty_id": 34701240,
     "beautiful_url": "realty-dolgosrochnaya-arenda-kvartira-lvov-galitskiy-sheptitskih-ulitsa-34701240.html",
@@ -333,36 +333,36 @@ RIA_SEARCH = {"key": "r2", "rooms_count": 2, "people": 2,
 
 
 def test_ria_house_number_comes_from_the_map_field():
-    """building_number_str порожній навіть там, де номер відомий."""
+    """building_number_str is empty even where the number is known."""
     from flathunt import dimria
     assert dimria._street(RIA_ITEM) == ("Шептицьких, 40", "вул+буд")
 
 
 def test_ria_street_type_prefix_is_stripped():
-    """«вул. Шептицьких» у полі адреси зламало б дедуплікацію з ЛУНом."""
+    """"вул. Шептицьких" in the address field would break deduplication with LUN."""
     from flathunt import dimria
     street, _ = dimria._street({"street_name_uk": "просп. Шевченка"})
     assert street == "Шевченка"
 
 
 def test_ria_price_is_read_in_hryvnia():
-    """priceUAH, на яке спирався попередній код, в API не існує."""
+    """priceUAH, which the previous code relied on, does not exist in the API."""
     from flathunt import dimria
     assert dimria._price_uah(RIA_ITEM) == 18000
-    # у доларовому оголошенні price — це долари, а гривня лежить у priceArr
+    # In a dollar listing price is in dollars, and the hryvnia value is in priceArr
     assert dimria._price_uah({"price": 450, "currency_type_id": 1,
                               "priceArr": {"1": "450", "3": "19 000"}}) == 19000
 
 
 def test_ria_blurred_coordinates_are_refused():
-    """Ненульовий радіус — це не адреса будинку, а пляма."""
+    """A non-zero radius is not a building address but a blur."""
     from flathunt import dimria
     assert dimria._coords(RIA_ITEM) == (49.8370255, 24.00674488)
     assert dimria._coords({**RIA_ITEM, "radius_location": 500}) == (None, None)
 
 
 def test_ria_photo_url_is_built_from_the_slug():
-    """Шлях із main_photo веде на 415: CDN хоче слаґ оголошення."""
+    """The main_photo path leads to a 415: the CDN wants the listing slug."""
     from flathunt import dimria
     url = dimria._photo_url(RIA_ITEM)
     assert url == ("https://cdn.riastatic.com/photosnew/dom/photo/"
@@ -382,7 +382,7 @@ def test_ria_listing_normalizes_into_the_common_schema():
 
 
 def test_ria_publishing_date_is_parseable():
-    """Дата приходить без T, і risk._age_days мусить її прийняти."""
+    """The date comes without a T, and risk._age_days must accept it."""
     from flathunt import dimria, risk
     ad = dimria.normalize(RIA_ITEM, RIA_SEARCH)
     assert risk._age_days(ad["created_time"]) is not None
@@ -401,8 +401,8 @@ def test_quota_is_shared_across_both_limits(conn):
 
 
 def test_monthly_cap_wins_when_it_is_the_tighter_one(conn):
-    """Витрачене раніше цього місяця вже не тисне на годинний ліміт,
-    але місячний з'їдає — саме так квота й закінчується."""
+    """Spending earlier this month no longer weighs on the hourly limit,
+    but it eats the monthly one, which is exactly how the quota runs out."""
     import uuid
     from datetime import timedelta
 
@@ -416,7 +416,7 @@ def test_monthly_cap_wins_when_it_is_the_tighter_one(conn):
 
 
 def test_spending_of_another_machine_counts(conn):
-    """Ключ один на VPS і на ноутбук — витрати мусять складатись."""
+    """One key for the VPS and the laptop: spending must add up."""
     from flathunt import budget
     budget.charge(conn, "dimria", 5)
     budget.charge(conn, "dimria", 5)
@@ -431,7 +431,7 @@ def test_collector_waits_out_its_interval(conn):
 
 
 def test_collector_stops_at_the_wallet_limit(conn, cfg, monkeypatch):
-    """Вичерпана квота зупиняє прохід, а не блокує ключ."""
+    """An exhausted quota stops the pass instead of getting the key blocked."""
     from flathunt import dimria
     cfg["dimria"] = {"monthly_cap": 900, "hourly_cap": 3, "delay": 0,
                      "per_pass_details": 20}
@@ -450,7 +450,7 @@ def test_collector_stops_at_the_wallet_limit(conn, cfg, monkeypatch):
 
 
 def test_known_listing_is_never_fetched_twice(conn, cfg, monkeypatch):
-    """Квартира не переїжджає — платити за неї вдруге немає за що."""
+    """A flat does not move, so there is nothing to pay for a second time."""
     from flathunt import dimria
     store.upsert(conn, base_ad(id="dimria:34701240", source="dimria",
                                ext_id="34701240", search_key="r2"))
@@ -470,7 +470,7 @@ def test_known_listing_is_never_fetched_twice(conn, cfg, monkeypatch):
 
 
 def test_disappearance_needs_no_detail_requests(conn, cfg, monkeypatch):
-    """Пошук і так вертає всі живі id — за зникнення платити не треба."""
+    """Search already returns all live ids, so disappearance costs nothing."""
     from flathunt import dimria
     cfg["dimria"] = {"monthly_cap": 900, "hourly_cap": 25, "delay": 0,
                      "per_pass_details": 0}
@@ -499,7 +499,7 @@ def geocfg(cfg):
 
 
 def test_source_coordinates_survive_text_extraction(conn, geocfg, monkeypatch):
-    """ЛУН дає точку будинку; регекс із опису тягнув її за кілометри."""
+    """LUN gives the building point; the regex on the description dragged it kilometres away."""
     from flathunt import geo
     monkeypatch.setattr(geo, "walk_route", lambda *a, **k: (12, 0.9))
     called = []
@@ -517,8 +517,8 @@ def test_source_coordinates_survive_text_extraction(conn, geocfg, monkeypatch):
 
 
 def test_source_point_without_address_keeps_the_point(conn, geocfg, monkeypatch):
-    """Картка ЛУНа з чужого сайту має координати, але замість адреси
-    заголовок. Назву з тексту беремо як підпис, точку не рухаємо."""
+    """A LUN card from another site has coordinates, but a title instead of
+    an address. The name from the text is used as a label, the point stays put."""
     from flathunt import geo
     monkeypatch.setattr(geo, "walk_route", lambda *a, **k: (30, 2.2))
     ad = base_ad(street=None, street_conf=None, lat=49.81929, lon=24.04196,
@@ -532,7 +532,7 @@ def test_source_point_without_address_keeps_the_point(conn, geocfg, monkeypatch)
 
 
 def test_olx_still_geocodes_from_text(conn, geocfg, monkeypatch):
-    """Без координат джерела все лишається як було."""
+    """Without source coordinates everything stays as before."""
     from flathunt import geo
     monkeypatch.setattr(geo, "walk_route", lambda *a, **k: (20, 1.5))
     monkeypatch.setattr(geo, "geocode", lambda *a, **k: (49.8431, 24.0149))
@@ -542,7 +542,7 @@ def test_olx_still_geocodes_from_text(conn, geocfg, monkeypatch):
 
 
 def test_both_coordinate_sources_declare_themselves():
-    """Прапорець ставлять саме ті збирачі, що дають точку будинку."""
+    """The flag is set exactly by the collectors that give the building point."""
     from flathunt import dimria, lun
     ria = dimria.normalize(RIA_ITEM, RIA_SEARCH)
     assert ria["coords_from_source"] is True
@@ -556,12 +556,12 @@ def test_both_coordinate_sources_declare_themselves():
 # --------------------------------------------------------------------------
 
 def test_partial_pass_must_not_declare_the_rest_gone(conn):
-    """Неглибокий обхід — не підстава ховати решту джерела.
+    """A shallow crawl is no reason to hide the rest of the source.
 
-    Глибокий обхід ЛУНа робиться раз на годину, решта проходів беруть
-    три сторінки. Двох таких проходів вистачало, щоб усе, що не влізло
-    в перші сторінки, перейшло поріг і зникло з розсилки на пʼятдесят
-    хвилин щогодини.
+    The deep LUN crawl runs once an hour, other passes take three pages.
+    Two such passes were enough for everything that did not fit on the
+    first pages to cross the threshold and vanish from delivery for fifty
+    minutes every hour.
     """
     for i in range(10):
         store.upsert(conn, base_ad(id=f"lun:{i}", source="rieltor.ua", search_key="r1"))
@@ -578,7 +578,7 @@ def test_partial_pass_must_not_declare_the_rest_gone(conn):
 
 
 def test_each_search_band_is_counted_separately(conn):
-    """У пакеті ЛУНа перемішані обидві конфігурації, а бралась перша."""
+    """The LUN batch mixes both configs, and only the first one was taken."""
     store.upsert(conn, base_ad(id="lun:a", source="rieltor.ua", search_key="r1"))
     store.upsert(conn, base_ad(id="lun:b", source="rieltor.ua", search_key="r2"))
     conn.commit()
@@ -601,8 +601,8 @@ def test_each_search_band_is_counted_separately(conn):
 # --------------------------------------------------------------------------
 
 def test_olx_planning_field_is_actually_read():
-    """Ключ називається layout. Код шукав flat_planning і planning,
-    яких в OLX немає, тож колонка стояла порожня у всій базі."""
+    """The key is called layout. The code looked for flat_planning and planning,
+    which OLX does not have, so the column was empty across the whole database."""
     from flathunt import olx
     raw = {"id": 1, "params": [{"key": "layout", "value": "Роздільна"},
                                {"key": "total_area", "value": "95 м²"}]}
@@ -618,7 +618,7 @@ def test_planning_field_decides_before_anything_else(cfg):
 
 
 def test_open_plan_is_not_separate_rooms(cfg):
-    """«Вільне планування» — порожня коробка без стін, а не готові кімнати."""
+    """"Вільне планування" (open plan) is an empty shell without walls, not ready rooms."""
     from flathunt import layout
     assert layout.status(base_ad(rooms=3, area=90, layout="Вільне планування"), cfg) == "ні"
 
@@ -630,14 +630,14 @@ def test_model_verdict_is_used_when_the_field_is_empty(cfg):
 
 
 def test_small_three_room_is_guessed_walkthrough(cfg):
-    """До 65 м² прохідних 57-60%, від 65 м² роздільних 79-88%."""
+    """Under 65 m² 57-60% are walk-through, from 65 m² 79-88% are separate."""
     from flathunt import layout
     assert layout.status(base_ad(rooms=3, area=54, layout=None), cfg) == "мабуть ні"
     assert layout.status(base_ad(rooms=3, area=80, layout=None), cfg) is None
 
 
 def test_area_guess_is_not_applied_to_two_room(cfg):
-    """Для двокімнатних залежності площі й планування немає."""
+    """For two-room flats there is no dependency between area and layout."""
     from flathunt import layout
     assert layout.status(base_ad(rooms=2, area=40, layout=None), cfg) is None
 
@@ -658,8 +658,8 @@ def test_guess_and_fact_are_scored_differently(cfg):
 
 
 def test_walkthrough_is_flagged_but_never_rejected(cfg):
-    """Відсіювати прохідні жорстко не можна — так уже губився
-    найближчий до Анни варіант."""
+    """Walk-through layouts must not be hard-rejected: that already lost
+    the flat closest to St. Anne's."""
     from flathunt import score
     cfg["searches"].append({"key": "r3", "rooms": "trehkomnatnye", "rooms_count": 3,
                             "people": 3, "price_min": 20000, "price_max": 30000})
@@ -679,15 +679,15 @@ def test_card_puts_the_layout_next_to_the_room_count():
 
 
 def test_abbreviated_title_in_street_name(tmp_path):
-    """«вул.Кн.Ольги» давало назву «Кн»: регекс обривався на крапці,
-    і така картка вже пішла в розсилку."""
+    """"вул.Кн.Ольги" gave the name "Кн": the regex stopped at the dot,
+    and such a card was already sent out."""
     from flathunt import geo
     assert geo.extract_street("Оренда по вул.Кн.Ольги-Л. Кобилиці", "")[0] == "Княгині Ольги"
     assert geo.extract_street("вул. Св.Юра, 5", "")[:2] == ("Святого Юра", "5")
 
 
 def test_hyphenated_street_survives_the_initial_trim():
-    """Обрізати треба лише ініціал, а не другу частину назви."""
+    """Only the initial must be cut, not the second part of the name."""
     from flathunt import geo
     assert geo.extract_street("вул. Шолом-Алейхема, 12", "")[0] == "Шолом-Алейхема"
 
@@ -710,8 +710,8 @@ def _geo_cfg():
 
 
 def test_geocoder_hit_in_a_suburban_village_is_refused(conn, monkeypatch):
-    """«вулиця Святого Теодора» знайшлась у Малечковичах за 10.7 км.
-    Рамка міста це пропускала: прямокутник 19 на 19 км, села влазять."""
+    """"вулиця Святого Теодора" was found in Malechkovychi, 10.7 km away.
+    The city box let it through: a 19 by 19 km rectangle fits villages."""
     from flathunt import geo
     monkeypatch.setattr(geo.requests, "get", lambda *a, **k: _Resp(
         [{"lat": "49.7561871", "lon": "23.9522207", "display_name": "Малечковичі"}]))
@@ -731,8 +731,8 @@ def test_a_central_address_still_geocodes(conn, monkeypatch):
 # --------------------------------------------------------------------------
 
 def test_every_search_config_has_a_button():
-    """Конфігурацію додали, а кнопку — ні: трикімнатні не було як
-    подивитись, доки не прийде картка."""
+    """The config was added but the button was not: there was no way to see
+    three-room flats until a card arrived."""
     from flathunt import cli, commands, notify
     cfg = cli.load_config()
     labels = {b["text"].lower() for row in notify.KEYBOARD["keyboard"] for b in row}
@@ -742,16 +742,16 @@ def test_every_search_config_has_a_button():
 
 
 def test_old_button_labels_keep_working():
-    """Клавіатура в Telegram persistent: на телефоні лишається стара,
-    доки не прийде повідомлення з новою розміткою."""
+    """The Telegram keyboard is persistent: the phone keeps the old one
+    until a message with the new markup arrives."""
     from flathunt import commands
     assert commands.BUTTONS["🔎 однокімнатні"][0] == "r1"
     assert commands.BUTTONS["🔎 двокімнатні"][0] == "r2"
 
 
 def test_lun_photo_categories_are_translated():
-    """ЛУН віддає категорії фото англійською; у картці вони йшли сирими:
-    «stairout, hallway, equipment». Невідому категорію краще не показати."""
+    """LUN returns photo categories in English; the card showed them raw:
+    "stairout, hallway, equipment". An unknown category is better not shown."""
     card = {"images": [{"category": c} for c in
                        ("stairout", "hallway", "corridor", "layout", "room", "equipment", "kitchen", "xyz")]}
     assert lun.photo_rooms(card) == ["під'їзд", "коридор", "план", "кімната", "техніка", "кухня"]

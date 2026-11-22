@@ -12,7 +12,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Спершу лише маніфести — шар із залежностями кешується між збірками
+# Manifests first, so the dependency layer is cached between builds
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project --no-dev
 

@@ -1,37 +1,38 @@
-"""Чи можна жити по окремих кімнатах.
+"""Whether the rooms can be lived in separately.
 
-Для трикімнатної це головне питання: сенс у ній лише тоді, коли кімнати
-ізольовані, а не проходять одна крізь одну. Сигнал збирається з чотирьох
-джерел за спаданням надійності.
+For a three-room flat this is the main question: it only makes sense when
+the rooms are isolated rather than walk-through. The signal comes from four
+sources, in decreasing order of reliability.
 
-**Поле OLX.** Сайт віддає «Планування» прямо в параметрах оголошення —
-`layout`. Код шукав його під іменами `flat_planning` і `planning`, яких
-в OLX немає, тож колонка стояла порожня у всій базі. Насправді поле
-заповнене у 69 відсотках трикімнатних.
+**OLX field.** The site returns "Планування" (layout) right in the listing
+parameters as `layout`. The code used to look for it as `flat_planning` and
+`planning`, which OLX does not have, so the column was empty across the
+whole database. In fact the field is filled in 69 percent of three-room ads.
 
-**Слова в тексті.** «Суміжна», «прохідна», «вагончик».
+**Words in the text.** "Суміжна", "прохідна", "вагончик" (adjoining,
+walk-through, "railcar" layout).
 
-**Розбір моделлю.** `separate_rooms` вона витягала й раніше, але
-результат писався в поле з підкресленням і мовчки губився при збереженні.
+**Model parsing.** The model extracted `separate_rooms` before too, but the
+result was written to an underscored field and silently lost on save.
 
-**Площа.** Коли не сказано нічого, лишається метраж. На 126 оголошеннях
-OLX із відомим плануванням:
+**Area.** When nothing is said, the floor area is left. On 126 OLX
+listings with a known layout:
 
-    до 55 м²    роздільних 40%,  прохідних 60%
-    55-64 м²    роздільних 28%,  прохідних 57%
-    65-74 м²    роздільних 88%,  прохідних  3%
-    75+  м²     роздільних 79%,  прохідних  4%
+    under 55 m²   separate 40%,  walk-through 60%
+    55-64 m²      separate 28%,  walk-through 57%
+    65-74 m²      separate 88%,  walk-through  3%
+    75+   m²      separate 79%,  walk-through  4%
 
-Тобто трикімнатна, менша за 65 м², частіше прохідна, ніж ні — це стара
-хрущовка. Вище межі ізольованих близько восьми з десяти. Для двокімнатних
-такої закономірності немає, тому здогад за площею робиться лише для
-трикімнатних і чесно позначається як здогад.
+So a three-room flat under 65 m² is walk-through more often than not: an
+old Khrushchev-era block. Above the threshold about eight in ten are
+isolated. Two-room flats show no such pattern, so the area guess is made
+only for three-room flats and is honestly marked as a guess.
 """
 
-# Значення поля «Планування» в OLX
+# Values of the OLX "Планування" (layout) field
 SEPARATE_WORDS = ("роздільн", "ізольован", "двосторонн")
 JOINED_WORDS = ("суміжн", "прохідн", "смежн", "вагончик", "трамвайчик")
-# «Вільне планування» — це порожня коробка без стін, а не готові кімнати
+# "Вільне планування" (open plan) is an empty shell without walls, not ready rooms
 OPEN_PLAN = ("вільне планування", "відкрите планування")
 
 YES, NO, MAYBE_NO = "так", "ні", "мабуть ні"
@@ -44,10 +45,10 @@ def _text(ad):
 
 
 def status(ad, cfg=None):
-    """«так» / «ні» / «мабуть ні» / None.
+    """"так" (yes) / "ні" (no) / "мабуть ні" (probably not) / None.
 
-    None означає саме незнання, і це не те саме, що «мабуть ні»: у картці
-    вони мусять виглядати по-різному, інакше здогад читається як факт.
+    None means genuinely unknown, which is not the same as "probably not":
+    the card must show them differently, otherwise a guess reads as a fact.
     """
     rooms = ad.get("rooms") or 0
     if rooms < 2:
@@ -71,7 +72,7 @@ def status(ad, cfg=None):
     if from_model in (YES, NO):
         return from_model
 
-    # Лишилась тільки площа, і довіряти їй можна лише на трикімнатних
+    # Only the area is left, and it can be trusted only for three-room flats
     limit = (cfg or {}).get("layout", {}).get("small_three_room_m2", SMALL_THREE_ROOM_M2)
     area = ad.get("area")
     if rooms >= 3 and area and area < limit:
