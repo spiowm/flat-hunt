@@ -33,8 +33,10 @@ IMAGE_CDN = "https://market-images.lunstatic.net/lun-ua/720/960/images/{}.webp"
 # ЛУН класифікує кожне фото за приміщенням. Це прямо відповідає на
 # питання «а чому кухню не сфоткали»: видно, чого в оголошенні немає.
 ROOM_WORD = {"kitchen": "кухня", "bathroom": "санвузол", "living": "вітальня",
-             "bedroom": "спальня", "hall": "коридор", "balcony": "балкон",
-             "plan": "план", "house": "будинок", "yard": "двір", "view": "вид"}
+             "bedroom": "спальня", "room": "кімната", "hall": "коридор", "hallway": "коридор",
+             "corridor": "коридор", "balcony": "балкон", "plan": "план", "layout": "план",
+             "house": "будинок", "stairout": "під'їзд", "yard": "двір", "view": "вид",
+             "equipment": "техніка"}
 
 
 def photo_rooms(card):
@@ -42,7 +44,7 @@ def photo_rooms(card):
     cats = [i.get("category") for i in (card.get("images") or []) if isinstance(i, dict)]
     seen = []
     for c in cats:
-        word = ROOM_WORD.get(c, c)
+        word = ROOM_WORD.get(c)
         if word and word not in seen:
             seen.append(word)
     return seen

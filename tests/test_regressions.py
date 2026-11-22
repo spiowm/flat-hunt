@@ -746,3 +746,11 @@ def test_old_button_labels_keep_working():
     from flathunt import commands
     assert commands.BUTTONS["🔎 однокімнатні"][0] == "r1"
     assert commands.BUTTONS["🔎 двокімнатні"][0] == "r2"
+
+
+def test_lun_photo_categories_are_translated():
+    """ЛУН віддає категорії фото англійською; у картці вони йшли сирими:
+    «stairout, hallway, equipment». Невідому категорію краще не показати."""
+    card = {"images": [{"category": c} for c in
+                       ("stairout", "hallway", "corridor", "layout", "room", "equipment", "kitchen", "xyz")]}
+    assert lun.photo_rooms(card) == ["під'їзд", "коридор", "план", "кімната", "техніка", "кухня"]
