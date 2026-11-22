@@ -4,7 +4,7 @@
 
 <h1 align="center">flat-hunt</h1>
 
-<p align="center">A rental-listing collector for Lviv. Every 10 minutes it pulls new flats from three sites, works out the real cost and the walking time, flags likely scams and sends only the worthwhile ones to Telegram.</p>
+<p align="center">A rental-listing collector for Lviv. Every 10 minutes it pulls new flats from three sites, reads each description with Gemini to find the address, fees and restrictions, works out the real cost and the walking time, flags likely scams and sends only the worthwhile ones to Telegram.</p>
 
 <p align="center">
   <a href="https://github.com/spiowm/flat-hunt/actions/workflows/ci.yml"><img src="https://github.com/spiowm/flat-hunt/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -12,7 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
 </p>
 
-<p align="center"><a href="#demo">Demo</a> · <a href="#results">Results</a> · <a href="#how-it-works">How it works</a> · <a href="#engineering-notes">Engineering notes</a> · <a href="#setup">Setup</a></p>
+<p align="center"><a href="#demo">Demo</a> · <a href="#results">Results</a> · <a href="#how-it-works">How it works</a> · <a href="#llm-step">LLM step</a> · <a href="#engineering-notes">Engineering notes</a> · <a href="#setup">Setup</a></p>
 
 ## Demo
 
@@ -50,24 +50,34 @@ flowchart LR
     OLX[OLX<br/>prerendered page state] --> N[Normalise]
     LUN[LUN<br/>Next.js stream payload] --> N
     RIA[DIM.RIA API<br/>request budget] --> N
-    N --> G[Locate<br/>Nominatim, OSRM]
-    G --> L[Read description<br/>Gemini, once per listing]
-    L --> F{Hard filters}
-    F --> S[Score 0–100<br/>scam flags]
+    N --> RX[Street from text<br/>regex]
+    N --> LLM[[Gemini<br/>JSON schema, once per listing]]
+    RX --> G[Geocode, walking time<br/>Nominatim, OSRM]
+    LLM -->|street and house<br/>when the regex fails| G
+    LLM -->|agency fee, utilities, deposit,<br/>pets, backup power, layout,<br/>red flags| F{Hard filters}
+    G --> F
+    F --> S[Score 0–100<br/>real cost, scam flags]
     S --> D[Deduplicate<br/>address, link, photo]
     D --> A[Still online?]
     A --> T([Telegram cards<br/>per-recipient filters])
-    DB[(SQLite)] -.- N
-    DB -.- D
 ```
 
-Collection and scoring are deterministic. The language model runs as a separate step, only once per listing, and its result is stored, so the pipeline keeps working without an API key.
+Collection and scoring are deterministic code. The language model handles the one thing code can't: facts written only in the free-text description. It runs once per listing, its answer is stored, and without an API key the rest of the pipeline still works.
 
 - **Real cost.** "17,500 all included" and "17,500 + utilities + agency fee" look the same in a list. The card shows the first-year cost per person: rent, utilities when they are extra, and the agency fee spread over 12 months. The difference is 1,200–1,800 UAH a month. [`score.real_cost`](flathunt/score.py)
 - **Walking time.** A straight line lies: near the railway 1 km on the map is 25 minutes on foot. The route distance comes from OSRM and the time is computed at 4.5 km/h. [`geo.py`](flathunt/geo.py)
 - **Score.** Distance and price per person carry most of the weight. Smaller factors: owner or agency, floor, renovation, furniture, backup power, no agency fee, utilities included, layout (are the rooms separate), days listed and price drops. [`score.score`](flathunt/score.py)
 - **Scam flags.** Seller account age (from OLX data), prepayment requests, refusal to show the flat, a price per m² 40% below the median, no photos, a phone number in the text. Flags lower the score by 8 or 20 points and the card names the reason. High-risk listings stay in the local report but never reach Telegram, and an account younger than three days is rejected outright. [`risk.py`](flathunt/risk.py)
 - **Delivery.** Each recipient has their own room counts, minimum score and maximum walk, and a separate sent log, so adding a person doesn't resend anything to the others. Before sending, the listing is checked to be still online. [`notify.py`](flathunt/notify.py) · [`alive.py`](flathunt/alive.py)
+
+## LLM step
+
+The structured fields on listing sites don't hold what matters most for the decision. Whether utilities are included, how much the agency charges, the deposit, pets, a generator during blackouts, whether the rooms are separate: all of that lives in the description, written differently every time. [`llm.py`](flathunt/llm.py)
+
+- **Structured output.** Gemini answers with a fixed JSON schema at temperature 0. Most fields are enums (included / separate / unknown), so the answer goes straight into filters and scoring without parsing prose. The prompt tells the model to take facts only from the text and to answer "unknown" otherwise.
+- **Grounding check.** A claim the text doesn't support is thrown away. If the model says "no agency fee" or "utilities included" but none of the marker words for that claim appear in the description, the field goes back to "unknown". One deliberate exception: a listing posted by an owner has no agency fee by definition.
+- **Address.** The regex parses the street first, because where it matches it's more precise. When it fails, the street and house number the model found are geocoded instead. On the first run this gave an address to 16 listings the regex couldn't read.
+- **What it changes downstream.** The model's fields feed the real cost (utilities and agency fee), the score (no fee +5, backup power +4, walk-through rooms −20) and the hard filters. It also surfaced things no structured field has: "a flat in a dormitory" became a hard filter, and stove heating costs 15 points, a bath in the kitchen 10. The first demo card shows such a note: "no renovation, no washing machine, stove heating only".
 
 ## Engineering notes
 
