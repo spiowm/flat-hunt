@@ -1,335 +1,132 @@
-# flat-hunt
+<p align="center">
+  <img src="docs/assets/bot-avatar.png" width="96" height="96" alt="Flat Hunt bot avatar: a house under a magnifying glass">
+</p>
 
-**In short (EN).** A personal automation that replaced hours of manual apartment hunting in Lviv. Every 10 minutes it collects new rental listings, scores them and sends only the worthwhile ones to Telegram.
+<h1 align="center">flat-hunt</h1>
 
-- **Sources:** OLX, LUN (parsed from the Next.js streamed payload) and the DIM.RIA API. The API has a 1000-requests/month quota, so it runs on its own schedule with a request budget shared across machines.
-- **LLM step (Gemini):** extracts facts that exist only in free text: whether utilities are included, agency fee, deposit, pets, generator. Runs once per listing and is cached.
-- **Scoring:** real first-year cost per person, walking minutes from road distance (OSRM), scam-risk flags (seller account age, bait listings), duplicates by address and photo, dead-link check before sending.
-- **Delivery:** Telegram with per-recipient filters and reply buttons.
-- **Running:** on a VPS (Docker) with SQLite as the working store. MongoDB sync kept the VPS and a laptop from sending the same flat twice.
-- **Tests:** 64 regression tests for bugs that actually reached production.
+<p align="center">A rental-listing collector for Lviv. Every 10 minutes it pulls new flats from three sites, works out the real cost and the walking time, flags likely scams and sends only the worthwhile ones to Telegram.</p>
 
-Stack: Python, SQLite, MongoDB, Gemini API, OSRM, Nominatim, Telegram Bot API, Docker. Built for personal use, within each source's rate limits.
+<p align="center">
+  <a href="https://github.com/spiowm/flat-hunt/actions/workflows/ci.yml"><img src="https://github.com/spiowm/flat-hunt/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.12+-3776AB?logo=python&logoColor=white" alt="Python 3.12+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+</p>
 
-**Status:** used during an apartment search in August 2026. It found the flat I ended up renting, and the collector is no longer running. The rest of this README is in Ukrainian.
+<p align="center"><a href="#demo">Demo</a> · <a href="#results">Results</a> · <a href="#how-it-works">How it works</a> · <a href="#engineering-notes">Engineering notes</a> · <a href="#setup">Setup</a></p>
 
----
+## Demo
 
-Пошук квартири у Львові в радіусі від церкви св. Анни.
+Each listing arrives as one card: price and price per person, walking minutes to the reference point, who is renting it out, which rooms the photos show, how long it has been listed, the seller's account age, and a 0–100 score. Facts that exist only in the free-text description (utilities, agency fee, required repairs) are pulled out by Gemini. The keyboard buttons return the current top for one-, two- or three-room flats. The bot speaks Ukrainian.
 
-## Швидкий старт
+<table>
+  <tr>
+    <th>New listings</th>
+    <th>Scam and LLM flags</th>
+    <th>Top on request</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/assets/demo-cards.webp" height="500" alt="Two listing cards: a two-room flat 19 minutes away scored 78, and an owner's one-room flat with no agency fee scored 86, with notes extracted from the description"></td>
+    <td valign="top"><img src="docs/assets/demo-risk.webp" height="500" alt="A card flagged as medium risk because the price is 40 percent below the market, and a three-room flat with the full agency fee"></td>
+    <td valign="top"><img src="docs/assets/demo-top.webp" height="500" alt="After the 2-room button the bot lists the current top eight two-room flats with price, area, walking minutes and score"></td>
+  </tr>
+</table>
+
+Cards from a run on 22 November 2026. Agency phone numbers are blurred.
+
+## Results
+
+The collector ran on a VPS from 16 to 30 August 2026 while I was looking for a flat, and the flat I rented came from one of its cards.
+
+| | Count |
+| --- | --- |
+| Listings collected from OLX, LUN and DIM.RIA | 1908 |
+| Passed the hard filters (price band, distance, restrictions, fresh seller accounts) | 673 |
+| Sent to Telegram after scoring and deduplication | 371 |
+
+## How it works
+
+```mermaid
+flowchart LR
+    OLX[OLX<br/>prerendered page state] --> N[Normalise]
+    LUN[LUN<br/>Next.js stream payload] --> N
+    RIA[DIM.RIA API<br/>request budget] --> N
+    N --> G[Locate<br/>Nominatim, OSRM]
+    G --> L[Read description<br/>Gemini, once per listing]
+    L --> F{Hard filters}
+    F --> S[Score 0–100<br/>scam flags]
+    S --> D[Deduplicate<br/>address, link, photo]
+    D --> A[Still online?]
+    A --> T([Telegram cards<br/>per-recipient filters])
+    DB[(SQLite)] -.- N
+    DB -.- D
+```
+
+Collection and scoring are deterministic. The language model runs as a separate step, only once per listing, and its result is stored, so the pipeline keeps working without an API key.
+
+- **Real cost.** "17,500 all included" and "17,500 + utilities + agency fee" look the same in a list. The card shows the first-year cost per person: rent, utilities when they are extra, and the agency fee spread over 12 months. The difference is 1,200–1,800 UAH a month. [`score.real_cost`](flathunt/score.py)
+- **Walking time.** A straight line lies: near the railway 1 km on the map is 25 minutes on foot. The route distance comes from OSRM and the time is computed at 4.5 km/h. [`geo.py`](flathunt/geo.py)
+- **Score.** Distance and price per person carry most of the weight. Smaller factors: owner or agency, floor, renovation, furniture, backup power, no agency fee, utilities included, layout (are the rooms separate), days listed and price drops. [`score.score`](flathunt/score.py)
+- **Scam flags.** Seller account age (from OLX data), prepayment requests, refusal to show the flat, a price per m² 40% below the median, no photos, a phone number in the text. Flags lower the score by 8 or 20 points and the card names the reason. High-risk listings stay in the local report but never reach Telegram, and an account younger than three days is rejected outright. [`risk.py`](flathunt/risk.py)
+- **Delivery.** Each recipient has their own room counts, minimum score and maximum walk, and a separate sent log, so adding a person doesn't resend anything to the others. Before sending, the listing is checked to be still online. [`notify.py`](flathunt/notify.py) · [`alive.py`](flathunt/alive.py)
+
+## Engineering notes
+
+The problems that were not obvious up front and how they were solved.
+
+**Cloudflare filters by TLS fingerprint, not headers.** From Fedora a plain `requests` call to OLX got 200; from the `python:3.13-slim` container it got 403 from the same IP. Full browser headers didn't help. Debian's OpenSSL orders ciphers and extensions differently, and Cloudflare recognises the handshake. The scrapers use `curl_cffi` with `impersonate="chrome"`, which reproduces a real Chrome handshake. [`olx.py`](flathunt/olx.py)
+
+**The public OSRM server silently answers walking requests by car.** The demo server only has the car profile, so a foot request came back with a duration three times too short. Only the road distance is taken from it, and the time is computed locally. It's an upper bound (a car can't cut through a courtyard) but much more honest than a straight line.
+
+**A 1,000-requests-per-month API polled every 10 minutes.** DIM.RIA is the only source with house numbers and real coordinates, but its free key allows 1,000 requests a month and 30 an hour, and going over blocks the key. Polled with the other sources, search requests alone would use the month in three days. DIM.RIA runs on its own schedule, every request goes through a counter with hard caps, and a listing that's already been fetched is never requested again. [`budget.py`](flathunt/budget.py) · [`dimria.py`](flathunt/dimria.py)
+
+**OLX coordinates are district centroids.** 80 listings had 17 distinct points. The street is parsed from the text (with Ukrainian case endings turned back into the nominative so the geocoder understands "на Садовій") and geocoded through Nominatim. When Nominatim's district doesn't match the one OLX reports, the house number is dropped and the point is marked as uncertain. A district-centre fallback is shown for reference but never used to filter.
+
+**Source coordinates were being overwritten.** LUN and DIM.RIA return the building's own coordinates, but the geocoding step re-parsed the street from the description and replaced them. On a LUN sample this moved 9 of 12 cards, the worst by 9.8 km: one flat showed 142 minutes away and was rejected while it was 38. Points from a source are now marked and never recomputed, unless DIM.RIA reports they are blurred.
+
+**Three layers of deduplication.** The same flat is posted by the owner and two agencies, and arrives from OLX directly and again through LUN. Listings match by normalised address with area, floor and price, then by link, then by a 64-bit dHash of the first photo, which joined spellings no normalisation would ("Шалом Алейхема" and "Шолома-Алейхема"). The owner's copy is kept, since it has no agency fee. The same photos at different addresses are a stolen-photo signal, but only when the prices differ; without that check there were four false accusations in 170 listings. [`store.py`](flathunt/store.py) · [`photo.py`](flathunt/photo.py)
+
+**LUN was the most valuable source.** About 70% of its volume is aggregated from rieltor.ua, which the collector didn't see at all before. Its cards carry coordinates, the seller's phone, owner/agency, the fee, price history and a room category for every photo, so the card can say which rooms the listing doesn't show. The data is in the Next.js streamed payload (`self.__next_f`) and has to be reassembled first. [`lun.py`](flathunt/lun.py)
+
+**Seller account age is the cheapest scam signal.** In one day three accounts with sequential IDs, all created that morning, posted six two-room flats at 18–20k UAH across different districts. In the whole database every listing from an account younger than three days belonged to that scheme, while 96% of the market came from accounts older than four months.
+
+Every bug that reached production has a regression test: 65 tests, all offline. [`tests/test_regressions.py`](tests/test_regressions.py)
+
+## Sources
+
+| Source | How it's read | What it adds |
+| --- | --- | --- |
+| OLX | `__PRERENDERED_STATE__` of the search page: 40 full listings per request | Largest volume, seller account age |
+| LUN | Next.js streamed payload | Coordinates, phone, agency fee, price history, photo categories |
+| DIM.RIA | Official API under a request budget | House number and building coordinates |
+
+## Setup
+
+Python 3.12+ and [uv](https://docs.astral.sh/uv/). Only `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` are required; `GEMINI_API_KEY` and `RIA_API_KEY` enable description parsing and the DIM.RIA source. Search bands, the reference point and filters live in [`config.yaml`](config.yaml).
 
 ```bash
-cp .env.example .env && $EDITOR .env       # токен Telegram, за бажання Mongo
+cp .env.example .env                       # fill in the Telegram token and chat id
 uv sync
-uv run flat-hunt collect --quiet --force   # зібрати все, нічого не слати
-uv run flat-hunt report                    # подивитись найкраще
-uv run flat-hunt collect --seed --force    # позначити бекленг переглянутим
-uv run flat-hunt collect                   # далі — лише нове, з пушем у Telegram
+uv run flat-hunt collect --quiet --force   # collect everything, send nothing
+uv run flat-hunt report                    # print the current top
+uv run flat-hunt collect --seed --force    # mark the backlog as seen
+uv run flat-hunt watch                     # loop: collect every 10 min, send new cards
 ```
 
-Ще команди: `stats`, `doctor`, `sync`, `chatid`, `test`, `watch`.
+Other commands: `stats`, `doctor`, `chatid`, `test`, `sync`. In production it ran with `docker compose up -d`, which keeps the SQLite database in a volume. An optional `MONGODB_URI` syncs the sent log and the geocoding cache between machines, so a VPS and a laptop never send the same flat twice.
 
-## Як воно влаштоване
-
-Збір і оцінка детерміновані; модель викликається окремим кроком і лише
-раз на оголошення. Уся інформація береться з
-`__PRERENDERED_STATE__` сторінки списку OLX: опис, параметри, поверх,
-планування, фото, `isBusiness`, `createdTime`. Одна сторінка = 40 повних
-оголошень, окремо кожне тягнути не треба — три пошуки закриваються
-шістьма запитами.
-
-**Координати OLX не використовуються.** Сайт віддає центроїд району:
-на 80 оголошень припадає 17 унікальних точок, у всіх `show_detailed: false`.
-Замість них вулиця розпізнається з тексту й геокодується через Nominatim
-з кешем у SQLite.
-
-**Перехресна перевірка району.** Nominatim промахується по номеру будинку
-на довгих вулицях (Городоцька 173 знаходилась у Франківському районі,
-хоча OLX каже Залізничний). Якщо райони не збігаються, точка
-відкидається й береться вулиця без номера, а запис позначається
-`street_conf = сумнівно`.
-
-## Файли
-
-| Файл | Що робить |
-|---|---|
-| `config.yaml` | точка відліку, тіри відстані, вилки цін, відсіви |
-| `flathunt/cli.py` | команди (`collect`, `watch`, `report`…) і порядок кроків проходу |
-| `flathunt/olx.py` | збір і нормалізація OLX |
-| `flathunt/lun.py` | збір ЛУН (потоковий payload Next.js) |
-| `flathunt/geo.py` | вулиця з тексту, Nominatim, відстань |
-| `flathunt/score.py` | жорсткі відсіви, бал 0–100, реальна вартість |
-| `flathunt/dimria.py` | збір DIM.RIA (API або каталог) |
-| `flathunt/budget.py` | облік витрат API з жорсткою квотою |
-| `flathunt/llm.py` | розбір описів через Gemini |
-| `flathunt/photo.py` | хеш фото, дедуплікація й крадені знімки |
-| `flathunt/store.py` | SQLite, дедуплікація, кеш геокодування |
-| `flathunt/risk.py` | ознаки шахрайства |
-| `flathunt/sync.py` | спільний стан у MongoDB |
-| `flathunt/notify.py` | картки в Telegram і мітка на карті |
-| `flathunt/commands.py` | відповіді на кнопки в Telegram (окремий потік) |
-| `flathunt/layout.py` | чи можна жити по окремих кімнатах |
-| `flathunt/alive.py` | перевірка, що оголошення ще живе, перед надсиланням |
-| `flathunt/net.py` | повторні спроби для мережевих запитів |
-| `tests/test_regressions.py` | 64 тести на баги, що реально дійшли до продакшну |
-
-## Джерела
-
-| Джерело | Що дає | Стан |
-|---|---|---|
-| OLX | найбільший обсяг, дані про акаунт продавця | працює |
-| ЛУН | **координати, адреса, телефон, комісія, історія цін** | працює |
-| DIM.RIA | точна адреса з номером будинку і координати будинку | працює, квота 1000/міс |
-
-ЛУН виявився найціннішим. Він агрегує інші сайти, і близько сімдесяти
-відсотків його обсягу — це `rieltor.ua`, якого ми не бачили взагалі.
-Саме тому оголошення, видимі на ЛУНі, були відсутні в наших списках.
-
-Його картки містять готовими те, що для OLX доводилось добувати:
-координати, адресу з номером, телефон продавця, ознаку власника,
-розмір комісії, історію цін і навіть категорію кожного фото —
-кухня, санвузол, спальня. Тобто видно, чого в оголошенні не показали.
-
-Дані лежать у потоковому payload Next.js (`self.__next_f`), а не в
-звичайному HTML, тож сторінку треба спершу склеїти.
-
-Ціни там бувають у доларах і євро — курс береться з НБУ.
-
-### DIM.RIA і його квота
-
-Джерело дає те, чого немає більше ніде: номер будинку й справжні
-координати самого обʼєкта. З пʼяти перевірених оголошень чотирьох не було
-в жодному іншому джерелі, одне з них — за кілометр від Анни.
-
-API двокроковий:
-
-    search  ->  самі лише ідентифікатори, 100 на сторінку
-    info/id ->  саме оголошення, один запит на кожне
-
-**Безкоштовний ключ — 1000 запитів на місяць і 30 на годину**, перевищення
-блокує ключ. Збирач прокидається кожні десять хвилин, тож якби це джерело
-опитувалось разом з рештою, самі лише пошукові запити зʼїли б місячну
-норму за три доби, а годинний ліміт впав би в першу ж годину.
-
-Тому DIM.RIA живе за власним годинником (`every_hours`), кожен запит
-проходить через лічильник у `flathunt/budget.py`, і головне — **вже
-завантажене оголошення не запитується ніколи вдруге**: квартира не
-переїжджає. Разовий внесок за знайомство з наявним фондом платиться один
-раз, далі коштує лише справді нове.
-
-Лічильник синхронізується через Mongo. Ключ один на всі машини, і якби
-VPS та ноутбук рахували витрати кожен окремо, обидва вважали б, що мають
-повний ліміт, і разом перевищили б його вдвічі.
-
-Зникнення тут безкоштовне: пошук і так вертає повний список живих
-ідентифікаторів, тож платити за деталі заради цього не треба.
-
-Фільтри за кімнатністю й ціною працюють на боці API, і це важливо: без
-них у видачі 485 оголошень, з ними — 35 однокімнатних і 65 двокімнатних,
-тобто рівно потрібне за один запит.
-
-Без ключа лишається запасний шлях: сторінка каталогу віддає 20 повних
-оголошень у `window.__INITIAL_STATE__`. Пагінація там не працює, а
-сортування не хронологічне, тож для лову свіжого це слабко.
-
-Чого DIM.RIA не дає: дати реєстрації продавця. Обʼєкт `user` приходить
-порожнім, тож наш найнадійніший антискам-сигнал для цього джерела
-недоступний.
-
-## Рішення й пастки
-
-Що виявилось неочевидним під час роботи і як це вирішено.
-
-### Спільний стан між машинами
-
-Якщо заданий `MONGODB_URI`, збирач перед кожним проходом підтягує з Mongo
-таблицю розсилок і геокеш, а після проходу вивантажує свій стан.
-Завдяки цьому VPS і локальні запуски не шлють ту саму квартиру двічі.
-
-Синхронізується саме таблиця `notifications` (пара оголошення й chat_id),
-а не колонка `ads.notified`: розсилка персональна, і кожен одержувач має
-власний облік.
-SQLite лишається робочим сховищем: коли Mongo недоступна, прохід просто
-йде без синхронізації і нічого не ламається.
-
-### Що витягує модель з опису
-
-Найважливіше для рішення не лежить у структурованих параметрах, а тільки
-у вільному тексті: чи входить комуналка, скільки бере агенція, який
-депозит, чи можна з твариною, чи є генератор. Це розбирає `gemini-3.7-flash`
-один раз на оголошення, результат зберігається.
-
-На першому прогоні модель знайшла вулицю в 16 оголошеннях, де регекс не
-впорався, і витягла те, чого не видно інакше: «квартира в гуртожитку»,
-«пічне опалення, ванна в кухні». Перше тепер жорсткий відсів, друге —
-мінус 15 балів.
-
-### Реальна вартість
-
-Оголошення «17 500 все включено» і «17 500 + комуналка + комісія» у
-списку виглядають однаково. Тому поруч із ціною рахується сума на особу
-за перший рік: ціна + комуналка (якщо не входить) + комісія, розкидана
-на 12 місяців. Різниця виходить 1200–1800 ₴ на місяць, і кілька однушок
-через неї вилітають за бюджет.
-
-### Хвилини ходьби замість прямої лінії
-
-Пряма відстань бреше: біля вокзалу колія перетворює 1 км прямою на
-25 хвилин ходу. Маршрут береться з OSRM. Важлива деталь: публічний
-демо-сервер тримає лише автомобільний профіль, тож запит на піший
-мовчки обслуговується машиною й тривалість виходить утричі заниженою.
-Тому беремо звідти лише відстань по дорогах і рахуємо час самі за
-4.5 км/год. Це верхня межа — машина не зріже через двір, — але все
-одно набагато чесніше за пряму лінію. Тіри й відсів тепер за хвилинами.
-
-### Ознаки шахрайства
-
-`flathunt/risk.py` нічого не відсіює, лише маркує: вік акаунта продавця
-(є прямо в даних OLX як `user.created`), прохання передоплати, відмова
-показати квартиру особисто, ціна нижча за медіану вибірки на 40%+,
-відсутність фото, телефон у тексті замість кнопки OLX. Високий рівень
-знімає 20 балів, середній — 8.
-
-### Чия адреса головніша
-
-ЛУН і DIM.RIA віддають координати самого будинку. Виявилось, що
-`geo.locate` їх мовчки викидав: він щоразу заново витягав вулицю з
-тексту оголошення й геокодував її поверх готової точки.
-
-На вибірці ЛУНа зʼїжджали девʼять карток із дванадцяти. Найгірший
-випадок — 9.8 км. Наслідки в обидва боки: «Патріарха Димитрія» мала
-142 хвилини ходьби й відсівалась, а насправді має 38; ще одне
-оголошення, де вулиця розпізналась як «Львів», насправді за 13 хвилин
-від Анни. І навпаки — «Весняна, 8» показувалась за 41 хвилину, хоча
-до неї 159.
-
-Найяскравіший приклад з DIM.RIA: в API стоїть «вул. Петра Полтави», а
-продавець в описі написав розмовне «вул. Патона ( Полтави )» — і регекс
-перемагав API.
-
-Тепер збирач, який знає точку, позначає її `coords_from_source`, і така
-точка не перераховується. Але довіра не сліпа: у полі `radius_location`
-DIM.RIA каже, наскільки координати розмиті, і ненульовий радіус ми
-відкидаємо — він нічим не кращий за центроїд району.
-
-### Дедуплікація у два шари
-
-**За адресою.** Ключ — нормалізована вулиця, площа, поверх і ціна з кроком
-500 грн, тож «вул. Генерала Чупринки, 59» і «Чупринки 59» з різних джерел
-збігаються. Канонічним лишається оголошення **від власника**: коли ту саму
-квартиру подали і власник, і агенція, у сповіщення піде та, де немає комісії.
-
-**За посиланням.** Одне оголошення приходить двома шляхами: напряму з
-OLX і через ЛУН. Відбиток за адресою тут не рятує, бо в карток ЛУНа,
-що походять з OLX, замість вулиці стоїть заголовок оголошення. Зате
-посилання те саме.
-
-**За фото.** Різницевий хеш (dHash, 64 біти) першого знімка. Ловить те, чого
-не ловить перший шар: «Шалом Алейхема» і «Шолома-Алейхема» — та сама вулиця,
-але жодна нормалізація їх не склеїть. Фото склеїли.
-
-Ті самі фото на різних адресах — ознака крадених знімків. Але спершу
-перевіряється ціна: коли вона збігається до гривні, це просто одне
-оголошення, подане двічі, а не шахрайство. Без цієї перевірки система
-давала чотири хибні звинувачення на 170 оголошень.
-
-### Історія цін
-
-Кожен прохід пише знімок ціни. З цього виходять два сигнали в картці:
-падіння ціни (власник поступливий, є з чим торгуватись, +5 балів) і
-скільки днів оголошення висить (30+ днів — мінус 8 балів: ринок його
-вже подивився й не взяв). У серпні 2026 таких була майже третина.
-
-### Кнопки в Telegram
-
-Три кнопки під карткою показують поточний топ окремо по одно-, дво- й
-трикімнатних, відсортований за балом. Підписи короткі («1-кімнатні»),
-бо повними словами три кнопки не вміщаються у ширину телефона. Колишні
-підписи теж приймаються: клавіатура в Telegram persistent, і на телефоні
-лишається стара, доки не прийде повідомлення з новою розміткою. Натискання обробляє окремий
-потік із довгим опитуванням: усередині циклу збору відповідь чекала б
-до десяти хвилин, а так приходить за секунди.
-
-Відповідаємо лише тим, чий chat_id є у списку одержувачів.
-
-### Розсилка кільком людям
-
-У `config.yaml` список одержувачів, у кожного власні фільтри: які
-конфігурації цікавлять, мінімальний бал, максимум хвилин ходьби. Співмешканцю,
-якому потрібна лише трикімнатна, однушки не приходять узагалі. Позначка
-«надіслано» ведеться окремо на кожного, тож додавання нової людини не
-спричиняє повторної розсилки решті.
-
-Щоб додати людину: вона пише боту будь-що, далі `flat-hunt chatid` покаже
-її chat_id. Його треба покласти в `.env` і послатись на нього з `recipients`.
-
-### Вилки цін
-
-Однокімнатна на одного 8–13 тис., двокімнатна на двох 13–23 тис.,
-трикімнатна на трьох 19–30 тис., тобто до ~11 тис. на особу. Вилки застосовуються до **чистої оренди**;
-комуналка й комісія рахуються окремо і на відсів не впливають.
-
-### Вік акаунта продавця
-
-Найдешевший і найнадійніший сигнал схеми. За один день спостережень
-три акаунти з послідовними ідентифікаторами, створені того ж ранку,
-виставили шість двокімнатних у вузькій вилці 18–20 тис. по різних
-районах. Частина позначена як «власник» — це лише незнята галочка.
-
-Розподіл по всій базі: до трьох днів шість оголошень і всі з тієї
-схеми, понад чотири місяці — двісті тридцять вісім, тобто 96 відсотка
-ринку. Тому акаунт молодший за три дні відсівається жорстко, до
-місяця — високий ризик і в розсилку не потрапляє.
-
-### Відмінки у назвах вулиць
-
-В оголошеннях пишуть «на Садовій», «по Замарстинівській» — місцевий
-відмінок. Геокодер таких форм не знає й повертає порожньо, а квартира
-лишається без відстані. Якщо пошук за назвою з тексту нічого не дав,
-вона відмінюється назад у називний і пробується ще раз.
-
-### Коли адреси немає зовсім
-
-Тоді береться центр району з OLX — краще «приблизно два кілометри,
-Галицький», ніж порожнє місце. Але така точка **суто довідкова**: вона
-не впливає ні на відсів, ні на фільтр одержувача. Личаківський район
-тягнеться і на десять хвилин від Анни, і на годину, тож судити за його
-центром не можна.
-
-### Cloudflare фільтрує за TLS, а не за заголовками
-
-Найнеочевидніша пастка проєкту. З Fedora звичайний `requests` отримує 200,
-а з `python:3.13-slim` у контейнері — 403, **при тій самій IP-адресі**.
-Повний набір браузерних заголовків не допомагає, `urllib` теж 403.
-Причина в рукостисканні TLS: OpenSSL у Debian має інший порядок шифрів
-і розширень, ніж у Fedora, і Cloudflare це розпізнає.
-
-Тому збирач ходить через `curl_cffi` з `impersonate="chrome"` — він
-відтворює рукостискання справжнього Chrome. Якщо пакета нема,
-код тихо відкочується на `requests` (працює локально на Fedora).
-
-## Розгортання через Coolify
-
-Доступ по SSH не потрібен, усе робиться з UI.
-
-1. Запушити репозиторій (GitHub / приватний Git — байдуже).
-2. У Coolify: **New Resource → Docker Compose**, вказати цей репозиторій.
-   Compose-файл підхопиться сам.
-3. У вкладці **Environment Variables** додати:
-   - `TELEGRAM_TOKEN`
-   - `TELEGRAM_CHAT_ID`
-   - `NOMINATIM_EMAIL` (контакт для геокодера OpenStreetMap)
-   - `MONGODB_URI`, `GEMINI_API_KEY`, `RIA_API_KEY` (за бажання)
-
-   Саме тут вони й мають жити — у git вони не потрапляють ніколи.
-4. Том `flat-hunt-data` створиться сам, база переживає передеплої.
-5. Deploy. У логах має бути `watch: interval 600s`.
-
-Перший запуск після деплою варто зробити з `--seed`, інакше прилетить
-уся наявна база одразу:
+Tests and lint:
 
 ```bash
-# у терміналі контейнера всередині Coolify
-flat-hunt collect --seed --force
+uv run pytest -q
+uv run ruff check flathunt tests
 ```
+
+## Status
+
+Finished. It found the flat and the collector no longer runs. Listing sites change their markup, so the scrapers may need updates before reuse. Built for personal use within each source's rate limits.
+
+The stack: Python, SQLite, Gemini API, OSRM, Nominatim, Telegram Bot API, Docker, optional MongoDB.
+
+## License
+
+[MIT](LICENSE)
