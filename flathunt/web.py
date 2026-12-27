@@ -323,8 +323,11 @@ async def react(request):
 async def place(request):
     if _hurries(request.app, ("place", request[USER]["chat_id"]), PLACES_PER_MINUTE):
         return web.json_response({"error": "too many"}, status=429)
-    async with request.app[OUTSIDE]:
-        found = await asyncio.to_thread(geo.find_place, request.query.get("q", ""), request.app[CFG])
+    try:
+        async with request.app[OUTSIDE]:
+            found = await asyncio.to_thread(geo.find_place, request.query.get("q", ""), request.app[CFG])
+    except geo.Unavailable:
+        return web.json_response({"error": "unavailable"}, status=503)
     store.log_event(request.app[CONN], request[USER]["chat_id"], "place", how="app", found=bool(found))
     if not found:
         return web.json_response({"error": "not found"}, status=404)

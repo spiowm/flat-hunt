@@ -178,6 +178,14 @@ def test_unknown_reaction_and_unknown_place(ask, conn, monkeypatch):
     assert store.reactions(conn, 1001) == {}
 
 
+def test_silent_geocoder_is_not_an_unknown_address(ask, conn, monkeypatch):
+    def silent(q, cfg):
+        raise geo.Unavailable("Timeout")
+
+    monkeypatch.setattr(geo, "find_place", silent)
+    assert ask(("GET", "/api/place?q=Наукова, 7"))[0] == (503, {"error": "unavailable"})
+
+
 def test_one_person_cannot_take_the_service_from_the_others(ask, monkeypatch):
     looked = []
     monkeypatch.setattr(geo, "find_place", lambda q, cfg: looked.append(q))
