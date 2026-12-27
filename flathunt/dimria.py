@@ -32,23 +32,11 @@ STREET_PREFIX = re.compile(r"^(вул|вулиця|просп|проспект|�
 
 
 def _extract_state(html):
-    """The state is a raw JS object, so brackets are counted."""
     start = html.find(STATE_KEY)
     if start < 0:
         return None
-    start += len(STATE_KEY)
-    depth, i = 0, start
-    while i < len(html):
-        if html[i] == "{":
-            depth += 1
-        elif html[i] == "}":
-            depth -= 1
-            if depth == 0:
-                i += 1
-                break
-        i += 1
     try:
-        return json.loads(html[start:i])
+        return json.JSONDecoder().raw_decode(html, start + len(STATE_KEY))[0]
     except json.JSONDecodeError:
         return None
 
@@ -66,8 +54,8 @@ def fetch_page(session, rooms, page):
     state = _extract_state(net.with_retry(once))
     if state is None:
         raise RuntimeError(f"{STATE_KEY} not found in {url}")
-    catalog = state.get("catalog") or {}
-    return catalog.get("realtyForCatalog") or [], catalog.get("realtyCountCatalog") or 0
+    catalog = state["catalog"]
+    return catalog["realtyForCatalog"] or [], catalog["realtyCountCatalog"] or 0
 
 
 def _num(value):
@@ -177,15 +165,16 @@ def normalize(item):
 def collect(rooms, cfg, conn=None, deep=False):
     """Listings with this many rooms: the first page, or all of them when `deep`."""
     session = http.Session(impersonate="chrome", timeout=30)
-    ads, page = {}, 1
+    ads, page, total = {}, 1, 0
     while True:
-        items, total = fetch_page(session, rooms, page)
-        before = len(ads)
+        items, count = fetch_page(session, rooms, page)
+        # A page in trouble says that there are no listings at all
+        total, before = max(total, count), len(ads)
         for item in items:
             ad = normalize(item)
             if ad["rooms"] == rooms:
                 ads[ad["id"]] = ad
         if not deep or len(ads) == before or page * PER_PAGE >= total:
-            return Found(list(ads.values()), complete=deep and len(ads) >= total * 0.95)
+            return Found(list(ads.values()), complete=deep and len(ads) >= total * 0.95 > 0)
         page += 1
         time.sleep(cfg["collector"]["delay"])

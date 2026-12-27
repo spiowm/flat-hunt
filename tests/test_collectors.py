@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from flathunt import lun
+from flathunt import dimria, lun
 
 
 class Site:
@@ -91,3 +91,40 @@ def test_lun_page_without_the_list_is_an_error(cfg, monkeypatch):
     serve(monkeypatch, lun, "<html><title>Just a moment...</title></html>")
     with pytest.raises(RuntimeError):
         lun.collect(1, cfg)
+
+
+# --------------------------------------------------------------------------
+# DIM.RIA
+# --------------------------------------------------------------------------
+
+def ria_page(ids, total):
+    items = [{"realty_id": i, "realty_type_id": 2, "rooms_count": 1, "price": 600, "currency_type": "$",
+              "priceArr": {"1": "600", "2": "559", "3": "27 120"}, "total_square_meters": 45.3, "floor": 8,
+              "floors_count": 10, "street_name_uk": "вул. Черкаська", "publishing_date": "2026-12-27 16:07:04",
+              "beautiful_url": f"realty-orenda-{i}.html", "description_uk": "Дзвоніть :}"} for i in ids]
+    state = {"catalog": {"realtyForCatalog": items, "realtyCountCatalog": total}, "route": {}}
+    return f"<script>{dimria.STATE_KEY}{json.dumps(state, ensure_ascii=False)};(function(){{}}())</script>"
+
+
+def test_dimria_is_read_to_the_end(cfg, monkeypatch):
+    site = serve(monkeypatch, dimria, ria_page(range(20), 41), ria_page(range(20, 40), 41), ria_page([40], 41))
+    found = dimria.collect(1, cfg, deep=True)
+    assert len(found.ads) == 41 and found.complete
+    assert site.asked[1:] == [dimria.CATALOG.format(rooms=1) + f"?page={n}" for n in (2, 3)]
+    assert (found.ads[0]["price"], found.ads[0]["area"], found.ads[0]["floor"]) == (27120, 45.3, 8)
+
+
+def test_dimria_empty_page_in_the_middle_is_not_the_end(cfg, monkeypatch):
+    """Such a page says that the list has zero listings, and forty are more than zero."""
+    serve(monkeypatch, dimria, ria_page(range(20), 50), ria_page(range(20, 40), 50), ria_page([], 0))
+    found = dimria.collect(1, cfg, deep=True)
+    assert len(found.ads) == 40
+    assert not found.complete
+
+
+@pytest.mark.parametrize("page", ["<html>captcha</html>", dimria.STATE_KEY + '{"catalog": {}}',
+                                  dimria.STATE_KEY + '{"catalog": {"realty'])
+def test_dimria_page_without_the_list_is_an_error(cfg, monkeypatch, page):
+    serve(monkeypatch, dimria, page)
+    with pytest.raises((RuntimeError, KeyError)):
+        dimria.collect(1, cfg)
