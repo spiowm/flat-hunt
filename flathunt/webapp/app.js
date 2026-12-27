@@ -442,7 +442,6 @@ class List {
     this.tail = h('div');
     this.root = h('div', {}, this.box, this.tail);
     this.stale = true;
-    this.watch = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) this.load(); }, { rootMargin: '800px' });
   }
 
   refresh() {
@@ -459,7 +458,7 @@ class List {
     if (this.loading || this.done) return;
     const { run } = this;
     this.loading = true;
-    this.watch.disconnect();
+    this.watch?.disconnect();
     this.tail.replaceChildren(...ghosts(this.rows.size ? 1 : 3));
     try {
       const offset = this.shift + [...this.rows.keys()].filter((id) => this.inPlace(known.get(id))).length;
@@ -490,6 +489,10 @@ class List {
     if (!this.done) {
       const mark = h('div', { style: 'height:1px' });
       this.tail.append(mark);
+      this.watch?.disconnect();
+      // The margin works only for the box that scrolls, not for the window around it
+      this.watch = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) this.load(); },
+        { root: this.root.closest('.scroll'), rootMargin: '800px' });
       this.watch.observe(mark);
     } else if (!this.rows.size) this.tail.append(this.empty());
   }
