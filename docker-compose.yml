@@ -12,6 +12,7 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-}
       NOMINATIM_EMAIL: ${NOMINATIM_EMAIL:-}
       LOG_DIR: /data/logs
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: Europe/Kyiv
     # The web app. A reverse proxy in front of it provides HTTPS
     expose:
