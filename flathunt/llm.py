@@ -10,6 +10,7 @@ people see it, so the cost depends on the market and not on the users.
 Without a key the module silently does
 nothing, and the rest of the pipeline works as before.
 """
+import difflib
 import json
 import logging
 import re
@@ -189,6 +190,15 @@ def _grounded(data, text, is_business=None):
         if data.get(field) and not any(m in low for m in markers):
             data[field] = 0
             dropped.append(field)
+    # The model corrects typos and declension, so the street is compared loosely
+    street = re.findall(r"[^\W\d_]+", (data.get("street") or "").lower())
+    if street and not difflib.get_close_matches(street[-1], set(re.findall(r"[^\W\d_]+", low)), 1, 0.7):
+        data["street"] = data["house"] = ""
+        dropped.append("street")
+    house = re.match(r"\d+", data.get("house") or "")
+    if data.get("house") and not (house and re.search(rf"(?<!\d){house.group()}(?!\d)", low)):
+        data["house"] = ""
+        dropped.append("house")
     return dropped
 
 

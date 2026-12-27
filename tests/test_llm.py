@@ -143,6 +143,9 @@ def test_a_long_remark_is_cut(cfg, model):
     ("Оплата за перший і останній місяць", {"deposit_months": 1}, True),
     ("Гарне місто, ціна за місяць", {"min_term_months": 12}, False),
     ("Договір від 6 місяців", {"min_term_months": 6}, True),
+    ("Квартира на Науковій, 7", {"street": "Наукова", "house": "7"}, True),
+    ("Квартира на Чцпринки", {"street": "Чупринки"}, True),
+    ("Квартира біля парку", {"street": "Городоцька", "house": "12"}, False),
 ])
 def test_a_claim_needs_words_of_its_own(text, claim, kept):
     """"кот" is a part of "котел" and "міс" of "місто": 1600 texts of 3746 confirmed any deposit."""
@@ -151,3 +154,9 @@ def test_a_claim_needs_words_of_its_own(text, claim, kept):
     assert (data == claim) is kept
     if not kept:
         assert not any(v for v in data.values() if v != "невідомо")
+
+
+def test_a_house_the_text_does_not_name_is_dropped():
+    data = {"street": "Наукова", "house": "12"}
+    llm._grounded(data, "вул. Наукова, 120")
+    assert data == {"street": "Наукова", "house": ""}
