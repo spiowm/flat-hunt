@@ -1,16 +1,22 @@
-"""Street recognition from listing text and distance to the anchor point.
+"""Where the flat is, and how long it takes to walk from it to a given place.
 
 OLX returns district centroid coordinates (17 unique points for 80 listings,
 all with show_detailed=false), so its map cannot be used.
 The only reliable signal is the street name in the text.
+
+The location of a flat is a fact and is stored with the listing. The walking
+time depends on whose place it is measured to, so it is computed per user.
 """
+import logging
 import math
 import re
+import threading
 import time
 
 import requests
 
 from . import store
+from .prefs import DISTRICTS
 
 # "вул. Городоцька", "по вулиці Зерова", "просп. Свободи", "пл. Ринок"
 STREET_RE = re.compile(
@@ -24,7 +30,7 @@ STREET_RE = re.compile(
 KIND = {"просп": "проспект", "пр.": "проспект", "площ": "площа", "пл.": "площа"}
 
 
-def _kind_of(raw):
+def kind_of(raw):
     raw = raw.lower().rstrip(".")
     for prefix, name in KIND.items():
         if raw.startswith(prefix.rstrip(".")):
@@ -33,22 +39,18 @@ def _kind_of(raw):
 # House number right after the name: the point is then much more precise
 HOUSE_RE = re.compile(r"\s*,?\s*(\d{1,3}[А-ЯA-Zа-яa-z]?)\b")
 
-# Lviv bounds cut off geocoder misses (otherwise Stryiska from Lviv
-# is found near Drohobych)
+# City bounds cut off geocoder misses (otherwise Stryiska from Lviv is found
+# near Drohobych). The box alone is too big: suburban villages fit inside, and
+# "вулиця Святого Теодора" was once found in Malechkovychi, 10.7 km away. So the
+# name of the city must also stand in the answer as a separate part.
 LVIV_BBOX = (49.75, 49.92, 23.90, 24.16)
+CITY = "Львів"
 
-# But the box alone is too big: it is nineteen by nineteen kilometres,
-# and suburban villages fit inside. "Вулиця Святого Теодора" was found in
-# Malechkovychi 10.7 km away, and a flat in the centre got 160 walking
-# minutes and was rejected. So the distance from the anchor is checked too.
-#
-# Eight kilometres: the farthest tier is 90 minutes on foot, which is
-# 6.75 km BY ROAD, so even less in a straight line. Anything beyond eight
-# cannot be a candidate under any conditions, so the limit cuts nothing
-# useful. A false point ten kilometres away, on the other hand, is worse
-# than no address: without it the district-centre fallback would kick in.
-MAX_KM_FROM_ANCHOR = 8
+# No point of a Lviv district is farther than this from its centre
+DISTRICT_REACH_KM = 4.0
 
+log = logging.getLogger(__name__)
+_lock = threading.Lock()          # the bot and the collector geocode from two threads
 _last_request = [0.0]
 
 
@@ -64,6 +66,10 @@ def haversine(lat1, lon1, lat2, lon2):
 def in_lviv(lat, lon):
     a, b, c, d = LVIV_BBOX
     return a < lat < b and c < lon < d
+
+
+def _names_city(display):
+    return CITY in [part.strip() for part in (display or "").split(",")]
 
 
 # Titles in street names are abbreviated, and the regex stopped at the dot:
@@ -92,7 +98,7 @@ def extract_street(title, description):
         name = TRAILING_INITIAL.sub("", m.group("name").strip(" .,")).strip(" .,-")
         tail = text[m.end():m.end() + 12]
         h = HOUSE_RE.match(tail)
-        return name or None, (h.group(1) if h else None), "вул", _kind_of(m.group("kind"))
+        return name or None, (h.group(1) if h else None), "вул", kind_of(m.group("kind"))
     return None, None, None, "вулиця"
 
 
@@ -132,16 +138,13 @@ def geocode(conn, name, house, cfg, kind="вулиця"):
         lat, lon, _ = cached
         return (lat, lon) if lat is not None else None
 
-    wait = cfg["geo"]["min_interval"] - (time.time() - _last_request[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last_request[0] = time.time()
+    _throttle(cfg)
 
     try:
         r = requests.get(
             cfg["geo"]["nominatim_url"],
             params={"format": "json", "limit": 1, "q": query},
-            headers={"User-Agent": f"flat-hunt/1.0 ({cfg['geo']['contact_email']})"},
+            headers={"User-Agent": _user_agent(cfg)},
             timeout=20,
         )
         r.raise_for_status()
@@ -155,9 +158,7 @@ def geocode(conn, name, house, cfg, kind="вулиця"):
         return None
 
     lat, lon = float(data[0]["lat"]), float(data[0]["lon"])
-    limit = cfg.get("max_km_from_anchor", MAX_KM_FROM_ANCHOR)
-    too_far = haversine(cfg["anchor"]["lat"], cfg["anchor"]["lon"], lat, lon) > limit
-    if not in_lviv(lat, lon) or too_far:
+    if not in_lviv(lat, lon) or not _names_city(data[0].get("display_name")):
         store.geocache_put(conn, query, None, None, "поза Львовом: " + data[0].get("display_name", ""))
         conn.commit()
         return None
@@ -165,10 +166,6 @@ def geocode(conn, name, house, cfg, kind="вулиця"):
     store.geocache_put(conn, query, lat, lon, data[0].get("display_name"))
     conn.commit()
     return (lat, lon)
-
-
-DISTRICTS = ("Галицький", "Личаківський", "Залізничний", "Франківський",
-             "Шевченківський", "Сихівський")
 
 
 def district_conflict(conn, query, olx_district):
@@ -187,62 +184,104 @@ def district_conflict(conn, query, olx_district):
     return bool(found) and olx_district not in found
 
 
-# The public OSRM demo server only runs the car profile: a /foot/ request
-# is silently served by the car profile, and the duration comes out three
-# times too low. The road distance is still sound, so it is taken and the
-# time is computed from a normal walking speed.
-OSRM = "https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}"
-WALK_KMH = 4.5
+def official_district(name):
+    """DIM.RIA writes a neighbourhood ("Сихів", "Підзамче") where the other
+    sites write one of the six districts, and the filter knows only those."""
+    return name if name in DISTRICTS else None
 
 
-def walk_route(conn, lat, lon, cfg):
-    """How long the walk really is. A straight line lies: near the railway
-    station the tracks turn 1 km in a straight line into a good 25 minutes on foot.
+def nearest_district(lat, lon, points, voters=5):
+    """The district most of the nearest listings are in.
 
-    The result is cached in the same table as geocoding, under a key
-    built from the coordinates.
+    `points` are (lat, lon, district) of listings whose site named the
+    district. Over a thousand of them cover the city more evenly than any
+    hand-written list of neighbourhoods.
     """
-    anchor = cfg["anchor"]
-    key = f"walk:{lat:.5f},{lon:.5f}"
+    near = sorted(points, key=lambda p: (p[0] - lat) ** 2 + ((p[1] - lon) * 0.645) ** 2)[:voters]
+    names = [p[2] for p in near]
+    return max(names, key=names.count) if names else None
+
+
+# A straight line lies: near the railway station the tracks turn 1 km into a
+# good 25 minutes on foot. So a straight line, stretched by the usual street
+# detour, only sorts and filters, and the route itself is requested for the few
+# cards that are about to be shown.
+#
+# The FOSSGIS server is used because it has a real foot profile. The OSRM demo
+# server silently answers /foot/ with the car profile.
+OSRM = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/{lon1},{lat1};{lon2},{lat2}"
+WALK_KMH = 4.5
+DETOUR = 1.3
+# The estimate is honest on average, so half of the flats are closer than it
+# says. Filtering by it loses good ones: on 534 real pairs a factor of 1.3 lost
+# up to 25 flats, and 1.1 lost none. Hence a softer figure for rejecting.
+SOFTER = 1.1 / DETOUR
+
+
+def estimate_walk(lat, lon, to_lat, to_lon):
+    return round(haversine(lat, lon, to_lat, to_lon) * DETOUR / WALK_KMH * 60)
+
+
+def _user_agent(cfg):
+    contact = cfg["geo"].get("contact")
+    return f"flat-hunt/1.0 ({contact})" if contact else "flat-hunt/1.0"
+
+
+def _throttle(cfg):
+    """Both public servers ask for no more than one request a second."""
+    with _lock:
+        wait = cfg["geo"]["min_interval"] - (time.time() - _last_request[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_request[0] = time.time()
+
+
+def _route_key(lat, lon, to_lat, to_lon):
+    """Four decimals are eleven metres: precise enough, and two flats in one
+    building or two students of one university share the cached route."""
+    return f"foot:{lat:.4f},{lon:.4f}>{to_lat:.4f},{to_lon:.4f}"
+
+
+def cached_walk(conn, lat, lon, to_lat, to_lon):
+    cached = store.geocache_get(conn, _route_key(lat, lon, to_lat, to_lon))
+    return int(cached[0]) if cached and cached[0] is not None else None
+
+
+def walk_route(conn, lat, lon, to_lat, to_lon, cfg):
+    """Minutes on foot along real streets, or None when the router did not answer."""
+    key = _route_key(lat, lon, to_lat, to_lon)
     cached = store.geocache_get(conn, key)
     if cached is not None:
-        minutes, km, _ = cached
-        return (int(minutes), km) if minutes is not None else None
+        return int(cached[0]) if cached[0] is not None else None
 
-    url = OSRM.format(lon1=lon, lat1=lat, lon2=anchor["lon"], lat2=anchor["lat"])
+    _throttle(cfg)
     try:
-        r = requests.get(url, params={"overview": "false"},
-                         headers={"User-Agent": f"flat-hunt/1.0 ({cfg['geo']['contact_email']})"},
-                         timeout=20)
+        r = requests.get(OSRM.format(lon1=lon, lat1=lat, lon2=to_lon, lat2=to_lat),
+                         params={"overview": "false"},
+                         headers={"User-Agent": _user_agent(cfg)}, timeout=15)
         r.raise_for_status()
-        data = r.json()
-    except Exception:
+        routes = r.json().get("routes") or []
+    except Exception as exc:
+        log.warning("router failed: %s", exc)
         return None
 
-    routes = data.get("routes") or []
     if not routes:
-        store.geocache_put(conn, key, None, None, "маршруту немає")
+        store.geocache_put(conn, key, None, None, "no route")
         conn.commit()
         return None
-
     km = round(routes[0]["distance"] / 1000, 2)
     minutes = round(km / WALK_KMH * 60)
-    store.geocache_put(conn, key, minutes, km, "osrm driving distance @ 4.5 км/год")
+    store.geocache_put(conn, key, minutes, km, "osrm foot distance @ 4.5 km/h")
     conn.commit()
-    return minutes, km
+    return minutes
 
 
 def _district_fallback(conn, ad, cfg):
-    """Last resort: anchor at least to the district centre."""
+    """Last resort: place it at least in the district centre."""
     point = district_point(conn, ad.get("district"), cfg)
-    if point is None:
-        return ad
-    ad["lat"], ad["lon"] = point
-    ad["dist_km"] = round(haversine(cfg["anchor"]["lat"], cfg["anchor"]["lon"], *point), 2)
-    ad["street_conf"] = "район"
-    walk = walk_route(conn, point[0], point[1], cfg)
-    if walk:
-        ad["walk_min"], ad["walk_km"] = walk
+    if point is not None:
+        ad["lat"], ad["lon"] = point
+        ad["street_conf"] = "район"
     return ad
 
 
@@ -257,7 +296,7 @@ def _split_stored(street):
 
 
 def district_point(conn, district, cfg):
-    """District centre as a rough anchor when no street was found.
+    """District centre as a rough point when no street was found.
 
     Better to show "about two kilometres, Halytskyi district" than an empty
     spot: the person at least knows which direction to look.
@@ -269,14 +308,11 @@ def district_point(conn, district, cfg):
     if cached is not None:
         return (cached[0], cached[1]) if cached[0] is not None else None
 
-    wait = cfg["geo"]["min_interval"] - (time.time() - _last_request[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last_request[0] = time.time()
+    _throttle(cfg)
     try:
         r = requests.get(cfg["geo"]["nominatim_url"],
                          params={"format": "json", "limit": 1, "q": query},
-                         headers={"User-Agent": f"flat-hunt/1.0 ({cfg['geo']['contact_email']})"},
+                         headers={"User-Agent": _user_agent(cfg)},
                          timeout=20)
         data = r.json() if r.ok else []
     except Exception:
@@ -291,18 +327,8 @@ def district_point(conn, district, cfg):
     return (lat, lon)
 
 
-def _measure(conn, ad, cfg):
-    """Distance and walking minutes from an already known point."""
-    lat, lon = ad["lat"], ad["lon"]
-    ad["dist_km"] = round(haversine(cfg["anchor"]["lat"], cfg["anchor"]["lon"], lat, lon), 2)
-    walk = walk_route(conn, lat, lon, cfg)
-    if walk:
-        ad["walk_min"], ad["walk_km"] = walk
-    return ad
-
-
 def locate(conn, ad, cfg):
-    """Fill in street/lat/lon/dist_km for a listing. Modifies ad in place."""
+    """Fill in street/lat/lon for a listing. Modifies ad in place."""
     # LUN and DIM.RIA return the coordinates of the building itself.
     # Extracting the street from text and geocoding it on top means trading
     # an exact address for a guess: on a LUN sample nine cards out of twelve
@@ -321,9 +347,14 @@ def locate(conn, ad, cfg):
                 ad["street"] = f"{name}, {house}" if house else name
         if not ad.get("street_conf"):
             ad["street_conf"] = "вул"
-        return _measure(conn, ad, cfg)
+        return ad
 
-    name, house, conf, kind = extract_street(ad.get("title"), ad.get("description"))
+    if ad.get("street") and ad.get("street_kind"):
+        # The site named the street in a field of its own, only the point is missing
+        (name, house), kind = _split_stored(ad["street"]), ad["street_kind"]
+        conf = ad.get("street_conf") or "вул"
+    else:
+        name, house, conf, kind = extract_street(ad.get("title"), ad.get("description"))
 
     if name:
         ad["street"] = f"{name}, {house}" if house else name
@@ -361,13 +392,12 @@ def locate(conn, ad, cfg):
     #
     # But a district mismatch alone proves nothing: the boundaries in
     # OpenStreetMap and OLX do not match, and central streets on the border
-    # trigger false alarms. The first version of this check knocked out
-    # Rapaporta with its five walking minutes. So a mismatch counts only
-    # together with a large distance: then it really is a different street.
+    # trigger false alarms. So a mismatch counts only when the point is also
+    # far from the centre of the district the seller named.
     q = f"{kind} {name}" + (f", {house}" if house else "") + ", Львів, Україна"
     if point is not None and district_conflict(conn, q, ad.get("district")):
-        far = haversine(cfg["anchor"]["lat"], cfg["anchor"]["lon"], point[0], point[1]) > 3.0
-        if far:
+        centre = district_point(conn, ad.get("district"), cfg)
+        if centre and haversine(*centre, *point) > DISTRICT_REACH_KM:
             ad["street_conf"] = "сумнівно"
             point = geocode(conn, name, None, cfg, kind) if house else None
 
@@ -379,11 +409,81 @@ def locate(conn, ad, cfg):
         return _district_fallback(conn, ad, cfg)
 
     ad["lat"], ad["lon"] = point
-    ad["dist_km"] = round(
-        haversine(cfg["anchor"]["lat"], cfg["anchor"]["lon"], point[0], point[1]), 2
-    )
-
-    walk = walk_route(conn, point[0], point[1], cfg)
-    if walk:
-        ad["walk_min"], ad["walk_km"] = walk
     return ad
+
+
+# --------------------------------------------------------------------------
+# A place typed by a person
+# --------------------------------------------------------------------------
+
+PHOTON = "https://photon.komoot.io/api/"
+
+# What people really type and both geocoders get wrong
+ALIASES = {
+    ("вокзал", "залізничний вокзал", "головний вокзал", "жд вокзал"): ("Залізничний вокзал", 49.8398, 23.9940),
+    ("політех", "політехніка", "нулп", "львівська політехніка"): ("Львівська політехніка", 49.8355, 24.0149),
+    ("франка", "лну", "універ франка", "франка універ", "університет франка"): ("ЛНУ ім. Франка", 49.8403, 24.0222),
+    ("центр", "центр міста", "площа ринок", "ринок"): ("Площа Ринок", 49.8419, 24.0324),
+}
+HOUSE_IN_QUERY = re.compile(r"\b(\d{1,3})\s*-?\s*([а-яіїєґa-z]?)\b", re.IGNORECASE)
+
+
+def _same_house(asked, found):
+    """"226" matches "226" and "226-А", but not "22"."""
+    return bool(found) and re.match(rf"{asked}(\D|$)", str(found)) is not None
+
+
+def _photon(query, cfg):
+    a, b, c, d = LVIV_BBOX
+    r = requests.get(PHOTON, params={"q": f"{query}, {CITY}", "lat": 49.84, "lon": 24.03, "limit": 5,
+                                     "bbox": f"{c},{a},{d},{b}"},
+                     headers={"User-Agent": _user_agent(cfg)}, timeout=15)
+    r.raise_for_status()
+    house = HOUSE_IN_QUERY.search(query)
+    for item in r.json().get("features") or []:
+        props, (lon, lat) = item["properties"], item["geometry"]["coordinates"]
+        if props.get("city") != CITY or not in_lviv(lat, lon):
+            continue
+        if house:
+            # Without this check "Наукова 7" becomes a scientific library
+            if not (props.get("street") and _same_house(house.group(1), props.get("housenumber"))):
+                continue
+            return f"{props['street']}, {props['housenumber']}", lat, lon
+        return props.get("name") or props.get("street"), lat, lon
+    return None
+
+
+def _nominatim(query, cfg):
+    r = requests.get(cfg["geo"]["nominatim_url"],
+                     params={"format": "json", "limit": 1, "addressdetails": 1, "q": f"{query}, {CITY}, Україна"},
+                     headers={"User-Agent": _user_agent(cfg)}, timeout=15)
+    r.raise_for_status()
+    for item in r.json():
+        lat, lon = float(item["lat"]), float(item["lon"])
+        address = item.get("address") or {}
+        # The bare city means the street itself was not found
+        if not in_lviv(lat, lon) or not address.get("road") or not _names_city(item.get("display_name")):
+            continue
+        number = address.get("house_number")
+        return (f"{address['road']}, {number}" if number else address["road"]), lat, lon
+    return None
+
+
+def find_place(text, cfg):
+    """(name, lat, lon) for an address or a landmark typed by a person, or None."""
+    query = _expand(" ".join(text.split()))[:120]
+    for names, place in ALIASES.items():
+        if query.lower().strip(" .,!") in names:
+            return place
+    if len(query) < 3:
+        return None
+    for ask in (_photon, _nominatim):
+        _throttle(cfg)
+        try:
+            found = ask(query, cfg)
+        except Exception as exc:
+            log.warning("%s failed: %s", ask.__name__, type(exc).__name__)
+            continue
+        if found:
+            return found
+    return None

@@ -1,63 +1,125 @@
-"""SQLite storage for listings and the geocoding cache."""
+"""SQLite storage.
+
+Facts about listings and everything about users live in separate tables: a
+listing row never says how good it is, because that depends on who asks.
+"""
+import json
 import os
 import re
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import budget
+from .prefs import Prefs
 
-# In the container FLAT_HUNT_DB=/data/flats.db is set, so the database lives in the volume
+# In the container FLAT_HUNT_DB=/data/flathunt.db is set, so the database lives in the volume
 DB_PATH = Path(os.environ.get("FLAT_HUNT_DB")
-                or Path(__file__).resolve().parent.parent / "flats.db")
+                or Path(__file__).resolve().parent.parent / "flathunt.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ads (
-    id            TEXT PRIMARY KEY,
-    source        TEXT NOT NULL,
-    ext_id        TEXT NOT NULL,
-    url           TEXT,
-    title         TEXT,
-    description   TEXT,
-    search_key    TEXT,
-    people        INTEGER,
-    price         INTEGER,
-    rooms         INTEGER,
-    area          REAL,
-    floor         INTEGER,
-    total_floors  INTEGER,
-    layout        TEXT,
-    renovation    TEXT,
-    furniture     TEXT,
-    house_type    TEXT,
-    city          TEXT,
-    district      TEXT,
-    street        TEXT,
-    street_conf   TEXT,
-    lat           REAL,
-    lon           REAL,
-    dist_km       REAL,
-    is_business   INTEGER,
-    seller        TEXT,
-    user_id       TEXT,
-    user_created  TEXT,
-    user_verified TEXT,
-    risk_flags    TEXT,
-    risk_level    TEXT,
-    map_url       TEXT,
-    created_time  TEXT,
-    refresh_time  TEXT,
-    photos        INTEGER,
-    score         INTEGER,
-    tier          TEXT,
-    rejected      TEXT,
-    dup_of        TEXT,
-    first_seen    TEXT,
-    last_seen     TEXT,
-    notified      INTEGER DEFAULT 0
+    id             TEXT PRIMARY KEY,      -- "<collector>:<id on the site>"
+    source         TEXT NOT NULL,         -- the site the listing was posted on
+    ext_id         TEXT NOT NULL,
+    url            TEXT,
+    title          TEXT,
+    description    TEXT,
+    price          INTEGER,
+    rooms          INTEGER,
+    area           REAL,
+    floor          INTEGER,
+    total_floors   INTEGER,
+    layout         TEXT,
+    layout_status  TEXT,
+    separate_rooms TEXT,
+    renovation     TEXT,
+    furniture      TEXT,
+    house_type     TEXT,
+    heating        TEXT,
+    city           TEXT,
+    district       TEXT,
+    street         TEXT,
+    street_conf    TEXT,
+    street_kind    TEXT,                  -- вулиця, проспект, площа
+    lat            REAL,
+    lon            REAL,
+    is_business    INTEGER,
+    seller         TEXT,
+    phone          TEXT,
+    user_id        TEXT,
+    user_created   TEXT,
+    commission     TEXT,
+    utilities      TEXT,
+    deposit        TEXT,
+    min_term       TEXT,
+    pets           TEXT,
+    kids           TEXT,
+    backup_power   TEXT,
+    blackout       TEXT,                  -- what works without mains power
+    restrictions   TEXT,
+    risk_flags     TEXT,
+    risk_level     TEXT,
+    unfit          TEXT,                  -- why nobody should see it
+    created_time   TEXT,
+    photos         INTEGER,
+    photo_url      TEXT,
+    photo_urls     TEXT,                  -- JSON list
+    photo_rooms    TEXT,
+    photo_hash     TEXT,
+    price_prev     INTEGER,
+    price_drop     INTEGER,
+    days_listed    INTEGER,
+    llm_done       INTEGER DEFAULT 0,
+    llm_tries      INTEGER DEFAULT 0,
+    dup_of         TEXT,
+    source_group   TEXT,
+    misses         INTEGER DEFAULT 0,
+    first_seen     TEXT,
+    last_seen      TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_ads_notified ON ads(notified, rejected);
-CREATE INDEX IF NOT EXISTS idx_ads_fingerprint ON ads(price, area, floor, street);
+CREATE INDEX IF NOT EXISTS idx_ads_live ON ads(misses, unfit, dup_of);
+
+CREATE TABLE IF NOT EXISTS users (
+    chat_id     INTEGER PRIMARY KEY,
+    name        TEXT,
+    username    TEXT,
+    prefs       TEXT NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'new',   -- new, active, paused, blocked, banned
+    awaiting    TEXT,                          -- which typed answer is expected
+    created     TEXT,
+    seen        TEXT,
+    last_digest TEXT
+);
+
+CREATE TABLE IF NOT EXISTS deliveries (
+    ad_id   TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    kind    TEXT NOT NULL,                     -- push, browse, backlog, price
+    ts      TEXT,
+    PRIMARY KEY (ad_id, chat_id)
+);
+
+CREATE TABLE IF NOT EXISTS reactions (
+    ad_id   TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    kind    TEXT NOT NULL,                     -- like, hide, scam, rented
+    price   INTEGER,                           -- at the moment of saving, to notice a drop
+    ts      TEXT,
+    PRIMARY KEY (ad_id, chat_id)
+);
+
+-- What people do, for understanding which screens work and which do not.
+-- Texts typed by a person and their coordinates are never written here.
+CREATE TABLE IF NOT EXISTS events (
+    ts      TEXT NOT NULL,
+    chat_id INTEGER,
+    action  TEXT NOT NULL,
+    ad_id   TEXT,
+    data    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS idx_events_chat ON events(chat_id, ts);
 
 CREATE TABLE IF NOT EXISTS geocache (
     q       TEXT PRIMARY KEY,
@@ -65,13 +127,6 @@ CREATE TABLE IF NOT EXISTS geocache (
     lon     REAL,
     display TEXT,
     ts      TEXT
-);
-
-CREATE TABLE IF NOT EXISTS notifications (
-    ad_id   TEXT NOT NULL,
-    chat_id TEXT NOT NULL,
-    ts      TEXT,
-    PRIMARY KEY (ad_id, chat_id)
 );
 
 CREATE TABLE IF NOT EXISTS price_history (
@@ -87,24 +142,13 @@ CREATE TABLE IF NOT EXISTS runs (
     source    TEXT,
     fetched   INTEGER,
     new_ads   INTEGER,
-    notified  INTEGER,
+    seconds   REAL,
     note      TEXT
 );
 """
 
-FIELDS = [
-    "id", "source", "ext_id", "url", "title", "description", "search_key", "people",
-    "price", "rooms", "area", "floor", "total_floors", "layout", "renovation",
-    "furniture", "house_type", "city", "district", "street", "street_conf", "lat",
-    "lon", "dist_km", "is_business", "seller", "user_id", "user_created",
-    "user_verified", "risk_flags", "risk_level", "map_url", "created_time",
-    "separate_rooms", "layout_status",
-    "refresh_time", "photos", "score", "tier", "rejected", "dup_of",
-]
-
-
 # Fields where None means "clear", not "unknown"
-CLEARABLE = {"rejected", "risk_level", "risk_flags", "dup_of", "price_drop",
+CLEARABLE = {"unfit", "risk_level", "risk_flags", "dup_of", "price_drop",
              "price_prev", "source_group", "layout_status"}
 
 
@@ -112,32 +156,15 @@ def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def connect(path=DB_PATH):
-    conn = sqlite3.connect(path)
+def connect(path=None):
+    """One connection per thread. WAL lets the bot read while the collector writes."""
+    conn = sqlite3.connect(path or DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
     conn.executescript(budget.SCHEMA)
-    _migrate(conn)
-    return conn
-
-
-def _migrate(conn):
-    """Add columns missing from an existing database."""
-    have = {r["name"] for r in conn.execute("PRAGMA table_info(ads)")}
-    for column, decl in (
-        ("user_created", "TEXT"), ("user_verified", "TEXT"),
-        ("risk_flags", "TEXT"), ("risk_level", "TEXT"), ("map_url", "TEXT"),
-        ("source_group", "TEXT"), ("walk_min", "INTEGER"), ("walk_km", "REAL"),
-        ("photo_hash", "TEXT"), ("photo_url", "TEXT"), ("commission", "TEXT"),
-        ("utilities", "TEXT"), ("deposit", "TEXT"), ("min_term", "TEXT"),
-        ("restrictions", "TEXT"), ("backup_power", "TEXT"), ("real_cost", "INTEGER"),
-        ("llm_done", "INTEGER"), ("price_prev", "INTEGER"), ("price_drop", "INTEGER"),
-        ("days_listed", "INTEGER"), ("misses", "INTEGER"), ("phone", "TEXT"), ("photo_rooms", "TEXT"),
-        ("separate_rooms", "TEXT"), ("layout_status", "TEXT"),
-    ):
-        if column not in have:
-            conn.execute(f"ALTER TABLE ads ADD COLUMN {column} {decl}")
     conn.commit()
+    return conn
 
 
 def columns(conn):
@@ -156,9 +183,11 @@ def upsert(conn, ad):
     Mentsynskoho twice.
     """
     known = columns(conn)
+    if isinstance(ad.get("photo_urls"), list):
+        ad = ad | {"photo_urls": json.dumps(ad["photo_urls"])}
     present = [k for k in ad if k in known and k != "id"]
     # An empty value must not erase a non-empty one, except for fields where
-    # emptiness is the decision itself: the listing is no longer rejected,
+    # emptiness is the decision itself: the listing is fit again,
     # the risk is gone, the duplicate came apart. There None must be written.
     present = [k for k in present if ad[k] is not None or k in CLEARABLE]
 
@@ -179,75 +208,65 @@ def upsert(conn, ad):
     return is_new
 
 
-def mark_missing(conn, search_key, ads, threshold=2):
-    """Mark listings that have disappeared from the results.
-
-    The scope is the "config + source" pair, and that is essential. The
-    first version counted misses by config only, so an OLX pass gave a miss
-    to every LUN listing: they have the same r1 and r2, but of course they
-    are not in the OLX results. Within two passes a whole new source died
-    completely.
-
-    Caution with the threshold is essential too: one network error must not
-    hide half the database, so two consecutive misses are required.
-    """
-    if not ads:
-        return 0
-    seen_ids = [a["id"] for a in ads]
-    sources = sorted({a.get("source") for a in ads if a.get("source")})
-    if not sources:
-        return 0
-    marks = ",".join("?" for _ in seen_ids)
-    src = ",".join("?" for _ in sources)
-    conn.execute(f"UPDATE ads SET misses = 0 WHERE id IN ({marks})", list(seen_ids))
-    conn.execute(
-        f"""UPDATE ads SET misses = ifnull(misses, 0) + 1
-            WHERE search_key = ? AND source IN ({src}) AND id NOT IN ({marks})""",
-        [search_key, *sources, *seen_ids],
-    )
-    # Disappearance lives in a separate misses column, not in rejected. The
-    # first version wrote it there, and the rescoring step, which recomputes
-    # rejected on every pass, erased the mark a minute after it appeared.
-    return conn.execute(
-        f"""SELECT count(*) FROM ads WHERE search_key = ? AND source IN ({src})
-            AND ifnull(misses, 0) >= ?""",
-        [search_key, *sources, threshold],
-    ).fetchone()[0]
-
-
 MISS_LIMIT = 2
 
 
+def mark_missing(conn, collector, rooms, seen_ids):
+    """Count a miss for listings that have disappeared from the results.
+
+    The scope is "collector + room count", exactly what one crawl covers, and
+    that is essential. The first version counted misses more broadly, so an
+    OLX pass gave a miss to every LUN listing: of course they are not in the
+    OLX results. Within two passes a whole new source died completely.
+
+    One network error must not hide half the database either, so a listing is
+    gone only after two consecutive misses, and an empty crawl counts nothing.
+    """
+    seen_ids = list(seen_ids)
+    if not seen_ids:
+        return 0
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY)")
+    conn.execute("DELETE FROM seen")
+    conn.executemany("INSERT OR IGNORE INTO seen VALUES (?)", [(i,) for i in seen_ids])
+    conn.execute("UPDATE ads SET misses = 0 WHERE id IN (SELECT id FROM seen)")
+    scope = [f"{collector}:%", rooms]
+    conn.execute(
+        """UPDATE ads SET misses = ifnull(misses, 0) + 1
+           WHERE id LIKE ? AND rooms = ? AND id NOT IN (SELECT id FROM seen)""", scope)
+    return conn.execute(
+        "SELECT count(*) FROM ads WHERE id LIKE ? AND rooms = ? AND misses = ?",
+        [*scope, MISS_LIMIT]).fetchone()[0]
+
+
 def mark_gone(conn, ad_id):
-    """Take a listing out of the lists without touching rejected."""
+    """Take a listing out of the lists at once, without waiting for two misses."""
     conn.execute("UPDATE ads SET misses = ? WHERE id = ?", (MISS_LIMIT, ad_id))
 
 
-def gone_clause(alias="a"):
-    """The "listing is still in the results" condition for queries."""
-    return f"ifnull({alias}.misses, 0) < {MISS_LIMIT}"
+def live_ads(conn):
+    """Everything that can be shown to anybody right now."""
+    return conn.execute(
+        """SELECT * FROM ads WHERE unfit IS NULL AND dup_of IS NULL
+           AND ifnull(misses, 0) < ? AND ifnull(risk_level, '') != 'high'""",
+        (MISS_LIMIT,)).fetchall()
 
 
-def _norm_street(street):
-    """"вул. Генерала Чупринки, 59" and "Чупринки 59" must match."""
+def get_ad(conn, ad_id):
+    return conn.execute("SELECT * FROM ads WHERE id = ?", (ad_id,)).fetchone()
+
+
+def split_address(street):
+    """"вул. Тараса Шевченка, 152-А" -> ("шевченка", "152а").
+
+    Only the last word of the name is kept: one site writes "Генерала
+    Чупринки", another "Чупринки", a third one "вул. Ген. Чупринки".
+    """
     if not street:
-        return None
-    s = street.lower().replace("’", "'").replace("`", "'")
-    for junk in ("вулиця ", "вул. ", "вул ", "проспект ", "просп. ", "пр. ", "площа ", "пл. "):
-        s = s.replace(junk, "")
-    for title in ("генерала ", "святого ", "св. ", "митрополита ", "академіка "):
-        s = s.replace(title, "")
-    return re.sub(r"[^a-zа-яіїєґ0-9]", "", s)
-
-
-def _fingerprint(row):
-    """Property key, robust to the source and small price differences."""
-    return (
-        round((row["price"] or 0) / 500),      # 500 UAH step: agencies round differently
-        round(row["area"] or 0),
-        row["floor"],
-        _norm_street(row["street"]),
-    )
+        return None, None
+    name, _, house = street.lower().replace("’", "'").replace("ʼ", "'").replace("`", "'").partition(",")
+    words = re.sub(r"[^a-zа-яіїєґ0-9' -]", " ", name).replace("'", "").split()
+    house = re.sub(r"[^0-9a-zа-яіїєґ]", "", house)
+    return (words[-1] if words else None), house or None
 
 
 def _norm_url(url):
@@ -263,8 +282,9 @@ def _norm_url(url):
 # Deduplication must not lose data: a copy from another source often knows
 # what the original does not. Measured on the live database: twenty-three
 # pairs out of thirty-four lost photo categories, two lost the phone.
-INHERIT = ("phone", "photo_rooms", "commission", "utilities", "backup_power",
-           "deposit", "min_term", "area", "floor", "total_floors", "renovation")
+INHERIT = ("phone", "photo_rooms", "photo_url", "photo_urls", "commission", "utilities", "backup_power",
+           "pets", "kids", "deposit", "min_term", "user_created", "area", "floor", "total_floors",
+           "renovation", "heating", "blackout")
 
 # Address precision in decreasing order: coordinates from the source itself
 # beat a guess at the middle of the street.
@@ -283,9 +303,7 @@ def merge_from_duplicate(conn, canonical_id, dup_id):
 
     # Coordinates are taken only when the copy knows the address more precisely
     if dup["lat"] is not None and CONF_RANK.get(dup["street_conf"], 0) > CONF_RANK.get(can["street_conf"], 0):
-        updates.update({"lat": dup["lat"], "lon": dup["lon"],
-                        "street_conf": dup["street_conf"],
-                        "dist_km": None, "walk_min": None, "walk_km": None})
+        updates.update({"lat": dup["lat"], "lon": dup["lon"], "street_conf": dup["street_conf"]})
         if dup["street"]:
             updates["street"] = dup["street"]
 
@@ -294,73 +312,6 @@ def merge_from_duplicate(conn, canonical_id, dup_id):
     sets = ", ".join(f"{k} = ?" for k in updates)
     conn.execute(f"UPDATE ads SET {sets} WHERE id = ?", [*updates.values(), canonical_id])
     return 1
-
-
-def sweep_by_url(conn):
-    """Merge what arrived two ways: directly from OLX and via LUN.
-
-    An address fingerprint does not work here: for LUN cards that originate
-    from OLX, the header field is the listing title, not the street, so there
-    is no address at all. The link, however, is the same.
-    """
-    groups = {}
-    for r in conn.execute("SELECT id, url, source, first_seen FROM ads WHERE url IS NOT NULL"):
-        key = _norm_url(r["url"])
-        if key:
-            groups.setdefault(key, []).append(r)
-
-    marked = 0
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        # Primary source first: the OLX collector has more fields
-        members.sort(key=lambda r: (r["source"] not in ("olx", "dimria"), r["first_seen"] or ""))
-        canonical = members[0]
-        conn.execute("UPDATE ads SET dup_of = NULL WHERE id = ?", (canonical["id"],))
-        sources = ",".join(sorted({m["source"] for m in members}))
-        for other in members[1:]:
-            conn.execute("UPDATE ads SET dup_of = ?, source_group = ? WHERE id = ?",
-                         (canonical["id"], sources, other["id"]))
-            merge_from_duplicate(conn, canonical["id"], other["id"])
-            marked += 1
-        conn.execute("UPDATE ads SET source_group = ? WHERE id = ?", (sources, canonical["id"]))
-    return marked
-
-
-def sweep_duplicates(conn):
-    """Mark repeats across the whole database, including across sources.
-
-    The owner's listing stays canonical, since it is the one without a fee.
-    If there is no owner among the clones, the oldest one is taken.
-    """
-    rows = conn.execute(
-        """SELECT id, price, area, floor, street, first_seen, is_business, source FROM ads
-           WHERE street IS NOT NULL AND area IS NOT NULL"""
-    ).fetchall()
-
-    groups = {}
-    for r in rows:
-        key = _fingerprint(r)
-        if key[3]:
-            groups.setdefault(key, []).append(r)
-
-    marked = 0
-    for members in groups.values():
-        # Owner first, then by first appearance
-        members.sort(key=lambda r: (r["is_business"] or 0, r["first_seen"] or ""))
-        canonical = members[0]
-        conn.execute("UPDATE ads SET dup_of = NULL WHERE id = ?", (canonical["id"],))
-        sources = ",".join(sorted({m["source"] for m in members}))
-        for other in members[1:]:
-            conn.execute(
-                "UPDATE ads SET dup_of = ?, source_group = ? WHERE id = ?",
-                (canonical["id"], sources, other["id"]),
-            )
-            merge_from_duplicate(conn, canonical["id"], other["id"])
-            marked += 1
-        if len(members) > 1:
-            conn.execute("UPDATE ads SET source_group = ? WHERE id = ?", (sources, canonical["id"]))
-    return marked
 
 
 def geocache_get(conn, q):
@@ -377,55 +328,119 @@ def geocache_put(conn, q, lat, lon, display):
     )
 
 
-def pending_for(conn, recipient, default_min_score):
-    """What has not yet gone to this particular recipient, respecting their filters."""
-    keys = recipient.get("searches") or []
-    min_score = recipient.get("min_score", default_min_score)
-    params = [recipient["chat_id"], min_score]
+# --------------------------------------------------------------------------
+# Users
+# --------------------------------------------------------------------------
 
-    # High risk is never delivered. It used to only lower the score, and a
-    # high-risk listing could still clear the threshold: that is how two flats
-    # from a group of four by an account created the same day reached the
-    # chat. The threshold means "worth your time", and such a listing by
-    # definition is not. They stay visible in report.
-    sql = f"""SELECT a.* FROM ads a
-             WHERE a.rejected IS NULL AND a.dup_of IS NULL
-               AND {gone_clause('a')}
-               AND ifnull(a.risk_level, '') != 'high'
-               AND NOT EXISTS (SELECT 1 FROM notifications n
-                               WHERE n.ad_id = a.id AND n.chat_id = ?)
-               AND a.score >= ?"""
-    if keys:
-        key_marks = ",".join("?" for _ in keys)
-        sql += f" AND a.search_key IN ({key_marks})"
-        params += list(keys)
-
-    walk_cap = recipient.get("max_walk_min")
-    if walk_cap:
-        # Unknown walking time is not filtered out: an extra card is better than a missed flat
-        # An approximate district point counts as "unknown"
-        sql += " AND (a.walk_min IS NULL OR ifnull(a.street_conf,'') = 'район' OR a.walk_min <= ?)"
-        params.append(walk_cap)
-
-    sql += " ORDER BY a.score DESC"
-    return conn.execute(sql, params).fetchall()
+def get_user(conn, chat_id):
+    return conn.execute("SELECT * FROM users WHERE chat_id = ?", (chat_id,)).fetchone()
 
 
-def mark_sent(conn, ad_id, chat_id):
+def touch_user(conn, chat_id, name=None, username=None):
+    """Create the user on first contact, otherwise note that they are around."""
     conn.execute(
-        "INSERT OR IGNORE INTO notifications (ad_id, chat_id, ts) VALUES (?, ?, ?)",
-        (ad_id, chat_id, now()),
-    )
+        """INSERT INTO users (chat_id, name, username, prefs, created, seen) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(chat_id) DO UPDATE SET name = excluded.name, username = excluded.username,
+                                              seen = excluded.seen""",
+        (chat_id, name, username, Prefs().dumps(), now(), now()))
+    conn.commit()
+    return get_user(conn, chat_id)
 
 
-def seed_notifications(conn, chat_ids):
-    """Mark the whole existing backlog as sent to all recipients."""
-    ids = [r["id"] for r in conn.execute("SELECT id FROM ads")]
-    for ad_id in ids:
-        for chat_id in chat_ids:
-            mark_sent(conn, ad_id, chat_id)
-    return len(ids) * max(1, len(chat_ids))
+def save_prefs(conn, chat_id, prefs):
+    conn.execute("UPDATE users SET prefs = ? WHERE chat_id = ?", (prefs.dumps(), chat_id))
+    conn.commit()
 
+
+def set_user(conn, chat_id, **values):
+    allowed = {"state", "awaiting", "last_digest"}
+    if not values or set(values) - allowed:
+        raise ValueError(f"unexpected user fields: {set(values) - allowed}")
+    sets = ", ".join(f"{k} = ?" for k in values)
+    conn.execute(f"UPDATE users SET {sets} WHERE chat_id = ?", [*values.values(), chat_id])
+    conn.commit()
+
+
+def active_users(conn):
+    return conn.execute("SELECT * FROM users WHERE state = 'active' ORDER BY created").fetchall()
+
+
+def forget_user(conn, chat_id):
+    """Erase a person completely, including their trail in the event log."""
+    for table in ("deliveries", "reactions", "events", "users"):
+        conn.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
+    conn.commit()
+
+
+# --------------------------------------------------------------------------
+# What was shown to whom, and what they thought of it
+# --------------------------------------------------------------------------
+
+def mark_sent(conn, chat_id, ad_ids, kind="push"):
+    # A flat known only from the backlog becomes a viewed one, never the reverse
+    clash = ("DO NOTHING" if kind == "backlog" else
+             "DO UPDATE SET kind = excluded.kind, ts = excluded.ts WHERE kind = 'backlog'")
+    conn.executemany(
+        f"""INSERT INTO deliveries (ad_id, chat_id, kind, ts) VALUES (?, ?, ?, ?)
+            ON CONFLICT(ad_id, chat_id) {clash}""",
+        [(ad_id, chat_id, kind, now()) for ad_id in ad_ids])
+    conn.commit()
+
+
+def viewed_ids(conn, chat_id):
+    """What the person has really looked at, as opposed to the unseen backlog."""
+    return {r["ad_id"] for r in conn.execute(
+        "SELECT ad_id FROM deliveries WHERE chat_id = ? AND kind != 'backlog'", (chat_id,))}
+
+
+def seen_ids(conn, chat_id):
+    """Already shown. A duplicate of something shown counts as shown too: the
+    canonical row can change when an owner's copy of an agency listing appears."""
+    return {r["id"] for r in conn.execute(
+        """SELECT ad_id id FROM deliveries WHERE chat_id = :c
+           UNION SELECT a.dup_of FROM ads a JOIN deliveries d ON d.ad_id = a.id
+                 WHERE d.chat_id = :c AND a.dup_of IS NOT NULL""", {"c": chat_id})}
+
+
+def react(conn, chat_id, ad_id, kind):
+    """Save a reaction, or drop it when kind is None."""
+    if kind is None:
+        conn.execute("DELETE FROM reactions WHERE chat_id = ? AND ad_id = ?", (chat_id, ad_id))
+    else:
+        conn.execute(
+            """INSERT OR REPLACE INTO reactions (ad_id, chat_id, kind, price, ts)
+               VALUES (?, ?, ?, (SELECT price FROM ads WHERE id = ?), ?)""",
+            (ad_id, chat_id, kind, ad_id, now()))
+    conn.commit()
+
+
+def reactions(conn, chat_id):
+    return {r["ad_id"]: r["kind"] for r in conn.execute(
+        "SELECT ad_id, kind FROM reactions WHERE chat_id = ?", (chat_id,))}
+
+
+def favourites(conn, chat_id):
+    return conn.execute(
+        """SELECT a.*, r.price saved_price FROM reactions r JOIN ads a ON a.id = r.ad_id
+           WHERE r.chat_id = ? AND r.kind = 'like' ORDER BY r.ts DESC""", (chat_id,)).fetchall()
+
+
+def log_event(conn, chat_id, action, ad_id=None, **data):
+    conn.execute(
+        "INSERT INTO events (ts, chat_id, action, ad_id, data) VALUES (?, ?, ?, ?, ?)",
+        (now(), chat_id, action, ad_id, json.dumps(data, ensure_ascii=False) if data else None))
+    conn.commit()
+
+
+def prune_events(conn, keep_days=90):
+    cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="seconds")
+    conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
+    conn.commit()
+
+
+# --------------------------------------------------------------------------
+# Prices and market signals
+# --------------------------------------------------------------------------
 
 def record_price(conn, ad_id, price):
     """Price snapshot. Returns the previous price if it changed."""
@@ -485,8 +500,8 @@ def market_signals(conn, ad_id, first_seen):
     return drop, days
 
 
-def log_run(conn, source, fetched, new_ads, notified, note=""):
+def log_run(conn, source, fetched, new_ads, seconds=0.0, note=""):
     conn.execute(
-        "INSERT INTO runs (ts, source, fetched, new_ads, notified, note) VALUES (?, ?, ?, ?, ?, ?)",
-        (now(), source, fetched, new_ads, notified, note),
-    )
+        "INSERT INTO runs (ts, source, fetched, new_ads, seconds, note) VALUES (?, ?, ?, ?, ?, ?)",
+        (now(), source, fetched, new_ads, round(seconds, 1), note))
+    conn.commit()

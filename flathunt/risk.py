@@ -23,7 +23,10 @@ REMOTE = ("не можу показати", "перебуваю за кордо�
 URGENCY = ("тільки сьогодні", "терміново здам", "перший хто", "залишилось кілька годин")
 
 
-def _age_days(created):
+CHEAP = "ціна нижча за ринок на 40%+"
+
+
+def age_days(created):
     if not created:
         return None
     try:
@@ -40,7 +43,7 @@ def flags(ad, median_price_per_m2=None):
     out = []
     text = f"{ad.get('title') or ''} {ad.get('description') or ''}".lower()
 
-    age = _age_days(ad.get("user_created"))
+    age = age_days(ad.get("user_created"))
     if age is not None:
         if age < VERY_YOUNG_ACCOUNT_DAYS:
             # An account younger than a month is a heavy signal on its own.
@@ -60,7 +63,7 @@ def flags(ad, median_price_per_m2=None):
     if median_price_per_m2 and ad.get("price") and ad.get("area"):
         own = ad["price"] / ad["area"]
         if own < median_price_per_m2 * 0.6:
-            out.append("ціна нижча за ринок на 40%+")
+            out.append(CHEAP)
 
     if not ad.get("photos"):
         out.append("без фото")
@@ -70,6 +73,15 @@ def flags(ad, median_price_per_m2=None):
         out.append("телефон у тексті")
 
     return out
+
+
+def mark(conn, row, flag, lvl):
+    """Add one flag to a stored listing, replacing a weaker level."""
+    flags = [f for f in (row["risk_flags"] or "").split("; ") if f]
+    if flag not in flags:
+        flags.append(flag)
+    conn.execute("UPDATE ads SET risk_flags = ?, risk_level = ? WHERE id = ?",
+                 ("; ".join(flags), lvl, row["id"]))
 
 
 def corpus_flags(conn):
@@ -82,42 +94,62 @@ def corpus_flags(conn):
     """
     rows = conn.execute(
         """SELECT user_id, count(*) n, min(user_created) created
-           FROM ads WHERE user_id IS NOT NULL AND rejected IS NULL
+           FROM ads WHERE user_id IS NOT NULL AND unfit IS NULL AND user_created IS NOT NULL
            GROUP BY user_id HAVING n > 1"""
     ).fetchall()
 
     marked = 0
     for row in rows:
-        age = _age_days(row["created"])
+        age = age_days(row["created"])
         if age is None or age >= YOUNG_ACCOUNT_DAYS:
             continue
-        mark = f"акаунту {age} дн. і вже {row['n']} оголошення"
         for ad in conn.execute(
-            "SELECT id, risk_flags FROM ads WHERE user_id = ? AND rejected IS NULL",
+            "SELECT id, risk_flags, risk_level FROM ads WHERE user_id = ? AND unfit IS NULL",
             (row["user_id"],),
         ).fetchall():
-            if mark in (ad["risk_flags"] or ""):
-                continue
-            flags = [f for f in (ad["risk_flags"] or "").split("; ") if f and "акаунту" not in f]
-            flags.append(mark)
-            conn.execute(
-                "UPDATE ads SET risk_flags = ?, risk_level = ?, score = max(0, score - 12) WHERE id = ?",
-                ("; ".join(flags), "medium" if age > 3 else "high", ad["id"]),
-            )
+            fresh = age < VERY_YOUNG_ACCOUNT_DAYS or ad["risk_level"] == "high"
+            mark(conn, ad, f"{row['n']} оголошення з нового акаунту", "high" if fresh else "medium")
             marked += 1
     conn.commit()
     return marked
+
+
+ENOUGH_REPORTS = 2
+
+
+def reported(conn):
+    """What people said about a listing with the buttons under it.
+
+    One report warns the others, two different people hide the listing from
+    everybody. One is not enough to hide: it may be a slip of the finger, or
+    somebody clearing the way to a flat they want.
+    """
+    for row in conn.execute(
+            """SELECT a.id, a.risk_flags, a.risk_level, r.kind, count(DISTINCT r.chat_id) n
+               FROM reactions r JOIN ads a ON a.id = r.ad_id
+               WHERE r.kind IN ('scam', 'rented') GROUP BY a.id, r.kind""").fetchall():
+        enough = row["n"] >= ENOUGH_REPORTS
+        if row["kind"] == "scam":
+            mark(conn, row, "скаржаться на шахрайство",
+                 "high" if enough or row["risk_level"] == "high" else "medium")
+        elif enough:
+            conn.execute("UPDATE ads SET unfit = 'reported as rented' WHERE id = ?", (row["id"],))
+    conn.commit()
 
 
 def level(flag_list):
     """Overall level: the more matches, the more suspicious."""
     if not flag_list:
         return None
-    heavy = {"просить передоплату", "не показує особисто", "ціна нижча за ринок на 40%+"}
-    # A fresh account is no longer "low": this is exactly what contact harvesting looks like
-    fresh = any(f.startswith("акаунту лише") or "і вже" in f for f in flag_list)
-    if fresh or len(set(flag_list) & heavy) >= 2 or len(flag_list) >= 3:
+    heavy = {"просить передоплату", "не показує особисто"} & set(flag_list)
+    # Thirty-four "owners" from accounts under a month old, all with one style
+    # of description and a price just below the market: that is a farm
+    fresh = any(f.startswith("акаунту лише") for f in flag_list)
+    young = any(f.startswith("акаунту") for f in flag_list)
+    if fresh or len(heavy) == 2 or len(flag_list) >= 3:
         return "high"
-    if set(flag_list) & heavy:
+    # A low price alone is mostly an honest old flat, the best find there is:
+    # the median is set by new buildings. It counts next to another sign.
+    if heavy or (CHEAP in flag_list and young):
         return "medium"
     return "low"

@@ -1,0 +1,182 @@
+"""One collection pass: from the sites to listings ready to be matched.
+
+Everything here is about the flats and nothing about the people, with one
+exception: the paid step, parsing descriptions, runs only for listings that
+fit at least one active user.
+"""
+import logging
+import time
+
+from . import budget, dedup, dimria, geo, layout, llm, lun, market, match, olx, photo, risk, store
+from .prefs import ROOMS, Prefs
+
+log = logging.getLogger(__name__)
+
+SOURCES = {"olx": olx, "lun": lun, "dimria": dimria}
+DEEP = "deep"          # the ledger entry that spaces out full crawls
+
+
+def _known(conn):
+    return {r["id"]: r for r in conn.execute(
+        "SELECT id, street, street_conf, lat, lon FROM ads WHERE street IS NOT NULL")}
+
+
+def save(conn, ads, cfg):
+    """Store what a collector brought. Returns how many listings are new."""
+    known, fresh = _known(conn), 0
+    for ad in ads:
+        # The collector knows only what the site returned. The address found by
+        # the model lives in the database, and without it `locate` would fall
+        # back to the district centre and write worse precision over better.
+        # A source with its own coordinates knows the address better than us.
+        prev = known.get(ad["id"])
+        if prev is not None and not ad.get("coords_from_source"):
+            ad.update({f: prev[f] for f in ("street", "street_conf", "lat", "lon")
+                       if prev[f] is not None})
+        if ad.get("coords_from_source"):
+            geo.locate(conn, ad, cfg)      # no requests: the point is already there
+        was = store.record_price(conn, ad["id"], ad.get("price"))
+        if was:
+            ad["price_prev"] = was
+        fresh += store.upsert(conn, ad)
+        conn.commit()
+    return fresh
+
+
+def locate_pending(conn, cfg):
+    """Find points for listings that came without one, the newest first.
+
+    Geocoding is a request a second, and the first crawl brings over a thousand
+    addresses. It is a separate step with a time budget, so that nobody waits
+    for it: listings are in the database at once, the points catch up.
+    """
+    deadline = time.monotonic() + cfg["geo"]["seconds_per_pass"]
+    rows = conn.execute(
+        """SELECT id, title, description, district, street, street_kind, street_conf, lat, lon FROM ads
+           WHERE lat IS NULL AND ifnull(misses, 0) < ? ORDER BY created_time DESC""",
+        (store.MISS_LIMIT,)).fetchall()
+    done = 0
+    for row in rows:
+        if time.monotonic() > deadline:
+            log.info("geocoding: %d addresses wait for the next pass", len(rows) - done)
+            break
+        ad = geo.locate(conn, dict(row), cfg)
+        conn.execute("UPDATE ads SET street = ?, street_conf = ?, lat = ?, lon = ? WHERE id = ?",
+                     (ad["street"], ad["street_conf"], ad["lat"], ad["lon"], ad["id"]))
+        conn.commit()
+        done += 1
+    return done
+
+
+def crawl(conn, cfg, only=None):
+    """Ask every source. One failing source never stops the others."""
+    deep = budget.due(conn, DEEP, cfg["collector"]["deep_every_hours"])
+    complete = True
+    for name, source in SOURCES.items():
+        if only and name not in only:
+            continue
+        if not (cfg["sources"].get(name) or {}).get("enabled", True):
+            continue
+        for rooms in ROOMS:
+            started = time.monotonic()
+            try:
+                found = source.collect(rooms, cfg, conn, deep=deep)
+                fresh = save(conn, found.ads, cfg)
+                # Absence proves something only after the whole list has been read.
+                # A shallow pass sees the first pages and would mark the rest as gone.
+                gone = store.mark_missing(conn, name, rooms, found.live) if found.complete else 0
+                conn.commit()
+                store.log_run(conn, name, len(found.ads), fresh, time.monotonic() - started,
+                              f"rooms={rooms}{' full' if found.complete else ''}")
+                log.info("%s/%s: %d fetched, %d new, %d gone%s", name, rooms, len(found.ads),
+                         fresh, gone, " (full)" if found.complete else "")
+            except Exception as exc:
+                complete = False
+                conn.rollback()
+                log.exception("%s/%s failed", name, rooms)
+                store.log_run(conn, name, 0, 0, time.monotonic() - started,
+                              f"rooms={rooms} error: {type(exc).__name__}: {str(exc)[:200]}")
+    if deep and complete:
+        budget.charge(conn, DEEP)
+    return deep
+
+
+def name_districts(conn):
+    """Give a district to listings whose site did not name one."""
+    precise = "lat IS NOT NULL AND street_conf IN ('вул+буд', 'модель+буд', 'вул')"
+    points = [tuple(r) for r in conn.execute(
+        f"SELECT lat, lon, district FROM ads WHERE district IS NOT NULL AND {precise}")]
+    for row in conn.execute(f"SELECT id, lat, lon FROM ads WHERE district IS NULL AND {precise}").fetchall():
+        conn.execute("UPDATE ads SET district = ? WHERE id = ?",
+                     (geo.nearest_district(row["lat"], row["lon"], points), row["id"]))
+    conn.commit()
+
+
+def judge(conn, cfg):
+    """Recompute everything derived: unfit, layout, risk, duplicates, market signals.
+
+    Always over the whole live set and always after enrichment. The order
+    matters: listing age, model data and photo hashes appear only after the
+    listing was first saved.
+    """
+    store.refresh_market_signals(conn)
+    name_districts(conn)
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM ads WHERE ifnull(misses, 0) < ?", (store.MISS_LIMIT,))]
+    per_m2 = market.median_per_m2(rows)
+    for ad in rows:
+        marks = risk.flags(ad, per_m2.get(min(ad["rooms"] or 0, 4)))
+        conn.execute(
+            "UPDATE ads SET unfit = ?, layout_status = ?, risk_flags = ?, risk_level = ? WHERE id = ?",
+            (match.unfit(ad, cfg), layout.status(ad, cfg), "; ".join(marks) or None,
+             risk.level(marks), ad["id"]))
+    conn.commit()
+    newcomers = risk.corpus_flags(conn)
+    risk.reported(conn)
+    dups, stolen = dedup.sweep(conn)
+    log.info("judged %d: %d duplicates, %d with someone else's photos, %d from fresh accounts",
+             len(rows), dups, stolen, newcomers)
+
+
+def _worth_parsing(conn, cfg):
+    """Unparsed listings that fit somebody, best first."""
+    people = [Prefs.loads(u["prefs"]) for u in store.active_users(conn)]
+    pending = [dict(r) for r in store.live_ads(conn) if not r["llm_done"]]
+    best = {}
+    for prefs in people:
+        for ad in match.rank(pending, prefs, cfg):
+            best[ad["id"]] = max(best.get(ad["id"], 0), ad["score"])
+    return sorted(best, key=best.get, reverse=True)
+
+
+def enrich(conn, cfg):
+    """Parse descriptions with the model, within the daily allowance."""
+    if not llm.enabled(cfg):
+        return 0
+    left = budget.left_today(conn, llm.SERVICE, cfg["llm"]["daily_cap"])
+    wanted = _worth_parsing(conn, cfg)
+    todo = wanted[:min(left, cfg["llm"]["per_pass"])]
+    if len(todo) < len(wanted):
+        log.info("model: %d descriptions wait for the next pass", len(wanted) - len(todo))
+    if not todo:
+        return 0
+    budget.charge(conn, llm.SERVICE, len(todo))
+    done = llm.enrich(conn, cfg, todo)
+
+    locate_pending(conn, cfg)              # the model may have found addresses
+    log.info("model: %d descriptions parsed", done)
+    return done
+
+
+def run(conn, cfg, only=None):
+    """The whole pass."""
+    started = time.monotonic()
+    crawl(conn, cfg, only)
+    locate_pending(conn, cfg)
+    judge(conn, cfg)
+    photo.fill_missing(conn, limit=cfg["collector"]["photo_hashes_per_pass"])
+    if enrich(conn, cfg):
+        judge(conn, cfg)
+    store.prune_events(conn)
+    budget.prune(conn)
+    log.info("pass finished in %.0f s", time.monotonic() - started)

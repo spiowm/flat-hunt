@@ -13,6 +13,7 @@ and compare neighbouring pixels along each row. It survives recompression
 and resizing, which is exactly what is needed.
 """
 import io
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -42,7 +43,8 @@ def hash_url(url, timeout=20):
     except ImportError:
         return None
     try:
-        r = requests.get(url, timeout=timeout)
+        # Nine by eight pixels are left of the picture anyway
+        r = requests.get(url.replace("s=1000x1000", "s=200x200"), timeout=timeout)
         r.raise_for_status()
         return dhash(Image.open(io.BytesIO(r.content)))
     except Exception:
@@ -60,93 +62,15 @@ SAME = 6
 
 
 def fill_missing(conn, limit=60):
-    """Compute hashes where they are still missing."""
+    """Compute hashes where they are still missing, a few pictures at a time."""
     rows = conn.execute(
         """SELECT id, photo_url FROM ads
-           WHERE photo_hash IS NULL AND photo_url IS NOT NULL
-             AND rejected IS NULL LIMIT ?""",
-        (limit,),
-    ).fetchall()
-    done = 0
-    for row in rows:
-        h = hash_url(row["photo_url"])
-        if h:
-            conn.execute("UPDATE ads SET photo_hash = ? WHERE id = ?", (h, row["id"]))
-            done += 1
+           WHERE photo_hash IS NULL AND photo_url IS NOT NULL AND dup_of IS NULL
+             AND unfit IS NULL AND ifnull(misses, 0) < 2 ORDER BY created_time DESC LIMIT ?""",
+        (limit,)).fetchall()
+    with ThreadPoolExecutor(6) as pool:
+        hashes = list(pool.map(hash_url, [r["photo_url"] for r in rows]))
+    found = [(h, r["id"]) for h, r in zip(hashes, rows, strict=True) if h]
+    conn.executemany("UPDATE ads SET photo_hash = ? WHERE id = ?", found)
     conn.commit()
-    return done
-
-
-def group_by_photo(conn):
-    """Find listings with identical photos.
-
-    Returns (number of duplicates marked, number of suspected stolen photos).
-    """
-    rows = conn.execute(
-        """SELECT id, photo_hash, street, price, first_seen, is_business, risk_flags
-           FROM ads WHERE photo_hash IS NOT NULL"""
-    ).fetchall()
-
-    clusters = []
-    for row in rows:
-        for cluster in clusters:
-            if distance(row["photo_hash"], cluster[0]["photo_hash"]) <= SAME:
-                cluster.append(row)
-                break
-        else:
-            clusters.append([row])
-
-    dups = suspicious = 0
-    from . import store
-
-    def really_different(cluster):
-        """Whether these are really different flats, not one address spelled differently.
-
-        Normalisation merges "Крип'якевича" written with a different
-        apostrophe. But "Шалом Алейхема" and "Шолома-Алейхема" are the same
-        street, and normalisation cannot help there. The price saves it: when
-        the photos match and the price is the same to the hryvnia, it is one
-        listing posted twice. A photo thief, on the contrary, sets his own
-        price, usually below the market.
-        """
-        prices = {c["price"] for c in cluster if c["price"]}
-        if len(prices) == 1:
-            return False
-
-        norm = {n for n in (store._norm_street(c["street"]) for c in cluster) if n}
-        if len(norm) < 2:
-            return False
-        for a in norm:
-            for b in norm:
-                if a == b:
-                    continue
-                if a in b or b in a or a[:5] == b[:5]:
-                    return False
-        return True
-
-    for cluster in clusters:
-        if len(cluster) < 2:
-            continue
-        cluster.sort(key=lambda r: (r["is_business"] or 0, r["first_seen"] or ""))
-        canonical = cluster[0]
-
-        if really_different(cluster):
-            # The same photos at different addresses: the photos were taken from elsewhere
-            for row in cluster:
-                flags = row["risk_flags"]
-                mark = "ті самі фото на іншій адресі"
-                if mark not in (flags or ""):
-                    conn.execute(
-                        "UPDATE ads SET risk_flags = ?, risk_level = 'високий', score = max(0, score - 20) WHERE id = ?",
-                        ("; ".join(filter(None, [flags, mark])), row["id"]),
-                    )
-                    suspicious += 1
-            continue
-
-        for row in cluster[1:]:
-            conn.execute("UPDATE ads SET dup_of = ? WHERE id = ?", (canonical["id"], row["id"]))
-            dups += 1
-
-    conn.commit()
-    _ = store
-    return dups, suspicious
+    return len(found)

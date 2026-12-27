@@ -1,158 +1,86 @@
-# Anchor point: St. Anne's Church, Shevchenka St., Lviv
-anchor:
-  lat: 49.8431
-  lon: 24.0149
-  name: "церква св. Анни"
+# Settings of the service itself. What each person is looking for is not here:
+# it lives in the database and is changed in the bot.
 
-# Distance tiers. Walking minutes are primary, because that is what matters.
-# Straight-line distance stays as a fallback when no route was computed.
-walk_tiers:
-  ideal: 20
-  good: 35
-  ok: 55         # beyond this: rejected, if the house number is known
-  # Without a house number a long street is ambiguous: "вул. Шевченка"
-  # runs seven kilometres from the centre to Riasne, and only one point is
-  # taken. Missing a good flat costs more than looking at an extra card,
-  # so without a number only what is far under any assumption is rejected.
-  ok_street_only: 90
-tiers:
-  ideal: 1.5
-  good: 2.5
-  ok: 4.0
+sources:
+  olx:
+    enabled: true
+  lun:
+    enabled: true
+    fresh_pages: 1         # 24 cards a page; the full list is read by a deep crawl
+  dimria:
+    enabled: true
 
-# Search configs. price_max is set so that the price PER PERSON stays
-# within ~11k UAH: 1 room/1 person, 2 rooms/2 people, 3 rooms/3 people.
-searches:
-  - key: r1
-    rooms: odnokomnatnye
-    rooms_count: 1
-    people: 1
-    price_min: 8000
-    price_max: 13000
-  - key: r2
-    rooms: dvuhkomnatnye
-    rooms_count: 2
-    people: 2
-    price_min: 13000
-    price_max: 23000
-  - key: r3
-    rooms: trehkomnatnye
-    rooms_count: 3
-    people: 3
-    price_min: 19000
-    price_max: 30000
+collector:
+  interval: 600            # seconds between passes
+  # A full crawl of every list: the only way to see what has been taken down.
+  # Passes in between read the newest page of each list.
+  deep_every_hours: 3
+  delay: 2.5               # seconds between requests to one site
+  photo_hashes_per_pass: 400
 
-# Hard rejection by district/locality (substring of the district name or text)
-exclude_areas:
-  - Сихівський
-  - Сихів
-  - Левандівка
-  - Левандівці
-  - Рясне
-  - Збоїща
-  - Брюховичі
-  - Зимна Вода
-  - Сокільники
-  - Малехів
-  - Винники
-
-# Hard rejection by text
+# Never shown to anybody. Looked up in the title, the description and the notes.
+# People post storage units, dormitories and rooms in shared flats under "flats".
 exclude_text:
   - подобово
+  - подобову
   - погодинно
-  - подобова
   - посуточно
-
-# For 2-3 rooms: living in separate rooms, so walk-through layouts do not fit
-require_separate_layout_from_rooms: 2
-
-# Layout. When nothing is said about it, a three-room flat is left with its
-# floor area. The threshold was measured on 126 OLX listings with a known
-# layout: under 65 m² 57-60% are walk-through, from 65 m² 79-88% are
-# separate. That is an old Khrushchev-era block versus later construction.
-# Two-room flats show no such dependency, so the guess is made only for
-# three-room flats.
-layout:
-  small_three_room_m2: 65
-
-# Found by the model in descriptions: things no structured field has
-exclude_llm:
-  - гуртожит        # not a flat
+  - гуртожит
   - общежит
+  - підселен
+  - оренда кімнати
+  - оренда кімната
+  - аренда кімнати
+  - здам кімнату
+  - ізольованої кімнати
+  - кімната в 2
+  - кімната у 3
+exclude_title:
+  - комірк
+  - кладовк
+  - комора в
+# Below this there are only storage units, daily rates and typos
+min_price: 3500
 
-# Badly hurts a listing, but does not disqualify it
-penalise_llm:
+# Lowers the score, but does not hide the listing
+penalise_text:
   пічне опалення: 15
   ванна в кухні: 10
   без гарячої води: 12
 
-# A listing bumped to the top for over a year is not housing
-# but bait for harvesting contacts
+# An agency listing bumped to the top for over a year is not housing but bait
+# for harvesting contacts. Owners with an old account are an exception
 max_days_listed: 365
 
-# Seller account age. A fresh account is the cheapest and most reliable
-# signal of a contact-harvesting scheme: a real owner usually has an
-# account older than the listing.
+# A fresh account is the cheapest and most reliable signal of a scheme: a real
+# owner usually has an account older than the listing
 account_age:
-  reject_below_days: 3      # younger: never shown
-  high_risk_below_days: 30
-  warn_below_days: 120
+  reject_below_days: 3
 
-# Estimated monthly utilities if not included in the price (yearly average)
+# Without a word about the layout a three-room flat is judged by its floor area.
+# Measured on 126 OLX listings: under 65 m² 57-60% are walk-through, from
+# 65 m² 79-88% are separate. Two-room flats show no such dependency.
+layout:
+  small_three_room_m2: 65
+
+# Monthly utilities by room count when they are not in the price, yearly average
 utilities_estimate:
   1: 1800
   2: 2400
   3: 3000
-
-# DIM.RIA. The free key allows 1000 requests a MONTH and 30 an hour, so
-# this source runs on its own clock rather than the general collection
-# loop: at a ten-minute step the search requests alone would eat the
-# monthly allowance in three days, and the key would be blocked within
-# the first hour.
-#
-# Cost of a pass: one request per range (search returns bare ids) plus
-# one for EACH listing not seen yet. Known listings are never requested
-# again: a flat does not move.
-dimria:
-  enabled: true
-  every_hours: 6          # four passes a day
-  monthly_cap: 900        # margin below their thousand
-  hourly_cap: 25          # margin below their thirty
-  per_pass_details: 20    # cap on new listings per pass
-  delay: 1.5
-
-collector:
-  user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
-  # This is a ceiling, not a working value: the collector stops by itself
-  # once a page returns less than a full set. The two pages configured
-  # here before hid a third of the two-room flats: there were 115, only 82 were seen.
-  pages_per_search: 8
-  delay_between_requests: 3.0
-  active_hours: [8, 22]      # local time, the collector sleeps outside this window
+  4: 3600
 
 geo:
   nominatim_url: "https://nominatim.openstreetmap.org/search"
-  contact_email: "${NOMINATIM_EMAIL}"      # from .env; Nominatim asks for a contact in the User-Agent
-  min_interval: 1.2                          # seconds between Nominatim requests
+  min_interval: 1.2        # seconds between requests
+  seconds_per_pass: 240    # the rest of the addresses wait for the next pass
 
-notify:
-  # The token comes from .env (TELEGRAM_TOKEN), it is deliberately absent here
-  min_score: 45
+# Parsing descriptions. Runs only for listings that fit at least one person
+llm:
+  per_pass: 40
+  daily_cap: 400           # a ceiling on spending, about 25 cents a day
 
-  # Who gets what. Each recipient has their own filters: a flatmate who
-  # needs only a three-room flat never gets one-room listings.
-  # chat_id is not written here directly: this is a reference to a variable from .env.
-  # To find your chat_id: message the bot, then run `flat-hunt chatid`.
-  recipients:
-    - name: я
-      chat_id: "${TELEGRAM_CHAT_ID}"
-      searches: [r1, r2, r3]
-      min_score: 45
-      max_walk_min: 35
-
-    # Another recipient: add FLATMATE_CHAT_ID to .env and uncomment
-    # - name: співмешканець
-    #   chat_id: "${FLATMATE_CHAT_ID}"
-    #   searches: [r2, r3]      # shared housing only
-    #   min_score: 55
-    #   max_walk_min: 30
+bot:
+  max_users: 200
+  host: "0.0.0.0"
+  port: 8080

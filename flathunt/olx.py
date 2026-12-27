@@ -1,218 +1,160 @@
 """OLX collector.
 
-Everything needed is in the __PRERENDERED_STATE__ of the list page:
-description, parameters, floor, layout, photos, isBusiness, createdTime.
-So one page = 40 complete listings, no need to fetch each one separately.
+The search page is rendered from an open JSON endpoint, and robots.txt allows
+it. One request brings fifty complete listings: the description, every
+parameter with a machine-readable key, all photos, and the date the seller's
+account was created, which is the cheapest fraud signal there is.
 """
-import contextlib
-import json
 import re
 import time
-import urllib.parse
 
-# Cloudflare on OLX filters by TLS fingerprint, not by headers: plain
-# requests gets through from Fedora, but from debian-slim in a container
-# it gets 403 even with a full set of browser headers. curl_cffi reproduces
-# a real Chrome handshake and solves this on any host.
-try:
-    from curl_cffi import requests as http
-
-    IMPERSONATE = {"impersonate": "chrome"}
-except ImportError:  # works locally without it
-    import requests as http
-
-    IMPERSONATE = {}
+# Cloudflare on OLX filters by TLS fingerprint, not by headers: plain requests
+# gets through from Fedora, but from debian-slim in a container it gets 403
+# even with a full set of browser headers. curl_cffi reproduces a real Chrome
+# handshake and solves this on any host.
+from curl_cffi import requests as http
 
 from . import net
+from .found import Found
 
-BASE = "https://www.olx.ua/uk/nedvizhimost/kvartiry/dolgosrochnaya-arenda-kvartir/lvov/"
-STATE_RE = re.compile(r'__PRERENDERED_STATE__\s*=\s*("(?:\\.|[^"\\])*")')
+API = "https://www.olx.ua/api/v1/offers/"
+FLATS_LONG_TERM = 1760
+LVIV = {"region_id": 5, "city_id": 176}
 
-ROOMS_TO_INT = {"odnokomnatnye": 1, "dvuhkomnatnye": 2, "trehkomnatnye": 3}
+ROOMS = {1: ("odnokomnatnye",), 2: ("dvuhkomnatnye",), 3: ("trehkomnatnye",),
+         4: ("chetyrehkomnatnye", "pyatikomnatnye")}
+ROOMS_TO_INT = {word: n for n, words in ROOMS.items() for word in words}
 
+PAGE = 50              # their maximum
+DEEPEST = 1000         # a larger offset answers 400
 
-def build_url(rooms, price_min, price_max, page=1):
-    params = {
-        "currency": "UAH",
-        "search[order]": "created_at:desc",
-        "search[filter_enum_number_of_rooms_string][0]": rooms,
-        "search[filter_float_price:from]": price_min,
-        "search[filter_float_price:to]": price_max,
-    }
-    if page > 1:
-        params["page"] = page
-    return BASE + "?" + urllib.parse.urlencode(params)
+HEATING = {"individual_gas": "індивідуальне газове", "individual_electro": "індивідуальне електричне",
+           "centralized": "централізоване", "own_boiler-house": "власна котельня"}
+BLACKOUT = {"water_supply": "вода", "heating": "опалення", "internet": "інтернет", "elevator": "ліфт"}
 
 
-def fetch_state(url, user_agent, timeout=30):
+def fetch(rooms, offset, limit=PAGE):
+    params = {"category_id": FLATS_LONG_TERM, **LVIV, "limit": limit, "offset": offset,
+              "sort_by": "created_at:desc"}
+    for i, word in enumerate(ROOMS[rooms]):
+        params[f"filter_enum_number_of_rooms_string[{i}]"] = word
+
     def once():
-        r = http.get(
-            url,
-            headers={
-                "User-Agent": user_agent,
-                "Accept-Language": "uk-UA,uk;q=0.9",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            },
-            timeout=timeout,
-            **IMPERSONATE,
-        )
+        r = http.get(API, params=params, impersonate="chrome", timeout=30,
+                     headers={"Accept-Language": "uk-UA,uk;q=0.9"})
         r.raise_for_status()
-        return r
+        return r.json()
 
-    r = net.with_retry(
-        once,
-        on_retry=lambda n, d, e: print(f"  attempt {n} failed ({str(e)[:60]}), retrying in {d}s", flush=True),
-    )
-    m = STATE_RE.search(r.text)
-    if not m:
-        raise RuntimeError(f"__PRERENDERED_STATE__ not found in {url}")
-    payload = json.loads(m.group(1))
-    with contextlib.suppress(Exception):
-        payload = urllib.parse.unquote(payload)
-    return json.loads(payload)
+    return net.with_retry(once)
 
 
-def total_count(state):
-    """How many listings OLX promises for this query.
-
-    Needed because their page size drifts: 39, 40, 41 on different passes.
-    Stopping on "the page is not full, so it is the last" does not work:
-    that once lost twenty-three one-room flats out of sixty-two.
-    """
-    found = []
-
-    def walk(node):
-        if isinstance(node, dict):
-            for key in ("totalElements", "total_elements", "totalCount"):
-                if isinstance(node.get(key), int):
-                    found.append(node[key])
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(state)
-    return max(found) if found else None
-
-
-def extract_ads(state):
-    """Pull the listings array out of the state, wherever it is."""
-    found = []
-
-    def walk(node):
-        if isinstance(node, dict):
-            ads = node.get("ads")
-            if isinstance(ads, list) and ads and isinstance(ads[0], dict) and "title" in ads[0]:
-                found.extend(ads)
-                return
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(state)
-    return found
-
-
-def _params_map(ad):
+def _params(ad):
+    """{key: (list of machine keys, label)}"""
     out = {}
     for p in ad.get("params") or []:
-        value = p.get("value")
-        # Usually a string, but sometimes an object with a label
-        if isinstance(value, dict):
-            value = value.get("label") or value.get("key")
-        out[p.get("key")] = value
+        value = p.get("value") or {}
+        keys = value.get("key")
+        out[p.get("key")] = (keys if isinstance(keys, list) else [keys], value.get("label"))
     return out
 
 
 def _num(value):
     if value is None:
         return None
-    m = re.search(r"[\d.]+", str(value).replace(",", ".").replace(" ", ""))
+    m = re.search(r"\d+(\.\d+)?", str(value).replace(",", ".").replace(" ", "").replace("\u00a0", ""))
     return float(m.group()) if m else None
 
 
-def normalize(ad, search):
+def _price(ad):
+    """Price in hryvnias: a listing in dollars comes with the converted value."""
+    value = next((p["value"] for p in ad.get("params") or [] if p.get("key") == "price"), None) or {}
+    amount = value.get("value") if value.get("currency") == "UAH" else value.get("converted_value")
+    return round(amount) if amount else None
+
+
+def _photos(ad):
+    return [p["link"].replace("{width}x{height}", "1000x1000").replace(":443", "")
+            for p in ad.get("photos") or [] if p.get("link")]
+
+
+def normalize(ad):
     """Convert an OLX listing to the internal schema."""
-    p = _params_map(ad)
-    price = None
-    price_obj = ad.get("price") or {}
-    if isinstance(price_obj, dict):
-        rv = price_obj.get("regularPrice") or {}
-        price = rv.get("value") if isinstance(rv, dict) else None
-    if price is None:
-        price = _num(p.get("price"))
+    params = _params(ad)
 
-    loc = ad.get("location") or {}
-    user = ad.get("user") or {}
-    contact = ad.get("contact") or {}
-    photos = ad.get("photos") or []
+    def keys(name):
+        return [k for k in params.get(name, ([], None))[0] if k is not None]
 
+    def label(name):
+        return params.get(name, ([], None))[1]
+
+    def integer(name):
+        number = _num(label(name))
+        return int(number) if number is not None else None
+
+    location, user, photos = ad.get("location") or {}, ad.get("user") or {}, _photos(ad)
+    extra, pets, blackout = keys("additional"), keys("pets"), keys("blackout_autonomy")
     return {
-        "id": f"olx:{ad.get('id')}",
+        "id": f"olx:{ad['id']}",
         "source": "olx",
-        "ext_id": str(ad.get("id")),
+        "ext_id": str(ad["id"]),
         "url": ad.get("url"),
         "title": (ad.get("title") or "").strip(),
-        "description": re.sub(r"\s+", " ", (ad.get("description") or "")).strip()[:4000],
-        "search_key": search["key"],
-        "people": search["people"],
-        "price": int(price) if price else None,
-        "rooms": ROOMS_TO_INT.get(search["rooms"]),
-        "area": _num(p.get("total_area")),
-        "floor": int(_num(p.get("floor"))) if _num(p.get("floor")) is not None else None,
-        "total_floors": int(_num(p.get("total_floors"))) if _num(p.get("total_floors")) is not None else None,
-        # The key is exactly "layout": neither flat_planning nor planning
-        # exists on OLX, so the layout was never extracted and the column
-        # was empty across the whole database, although the site returns it right here.
-        "layout": p.get("layout") or p.get("flat_planning") or p.get("planning"),
-        "renovation": p.get("flat_renovation") or p.get("renovation"),
-        "furniture": p.get("furnish") or p.get("furniture"),
-        "house_type": p.get("property_type_appartments_sale"),
-        "city": loc.get("cityName"),
-        "district": loc.get("districtName"),
-        "is_business": 1 if ad.get("isBusiness") else 0,
-        "seller": contact.get("name") or user.get("name"),
-        "user_id": str(user.get("id")) if user.get("id") else None,
-        # Account age is the cheapest fraud signal, and it is right here
+        "description": _plain(ad.get("description"))[:4000],
+        "price": _price(ad),
+        "rooms": next((ROOMS_TO_INT[k] for k in keys("number_of_rooms_string") if k in ROOMS_TO_INT), None),
+        "area": _num(label("total_area")),
+        "floor": integer("floor"),
+        "total_floors": integer("total_floors"),
+        "layout": label("layout"),
+        "renovation": label("repair"),
+        "furniture": label("furnish"),
+        "house_type": label("property_type_appartments_sale"),
+        "heating": next((HEATING[k] for k in keys("heating") if k in HEATING), None),
+        "city": (location.get("city") or {}).get("name"),
+        "district": (location.get("district") or {}).get("name"),
+        "is_business": 1 if ad.get("business") else 0,
+        "seller": (ad.get("contact") or {}).get("name") or user.get("name"),
+        "user_id": str(user["id"]) if user.get("id") else None,
         "user_created": user.get("created"),
-        "user_verified": (user.get("verification") or {}).get("status"),
-        "created_time": ad.get("createdTime"),
-        "refresh_time": ad.get("lastRefreshTime"),
+        "commission": "немає" if "1" in [str(k) for k in keys("commission")] else None,
+        "pets": None if not pets else "ні" if pets == ["no"] else "так",
+        "kids": "так" if "with_children" in extra else None,
+        "restrictions": "лише для сім'ї" if "only_family" in extra else None,
+        "backup_power": "є" if "backup_power_supply" in blackout else None,
+        "blackout": ", ".join(BLACKOUT[k] for k in blackout if k in BLACKOUT) or None,
+        "created_time": ad.get("created_time"),
         "photos": len(photos),
         "photo_url": photos[0] if photos else None,
+        "photo_urls": photos,
     }
 
 
-def collect(search, cfg):
-    """Return a list of normalised listings for one search config."""
-    ua = cfg["collector"]["user_agent"]
-    delay = cfg["collector"]["delay_between_requests"]
-    out, seen = [], set()
-    expected = None
-    for page in range(1, cfg["collector"]["pages_per_search"] + 1):
-        url = build_url(search["rooms"], search["price_min"], search["price_max"], page)
-        state = fetch_state(url, ua)
-        ads = extract_ads(state)
-        if not ads:
-            break
-        if expected is None:
-            expected = total_count(state)
+def _plain(html):
+    text = re.sub(r"<br\s*/?>|</p>|</li>", "\n", html or "")
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"[ \t\r\u00a0]+", " ", text)
+    return re.sub(r"\s*\n\s*", "\n", text).strip()
 
-        before = len(seen)
-        for ad in ads:
-            if ad.get("id") in seen:
-                continue
-            seen.add(ad.get("id"))
-            out.append(normalize(ad, search))
 
-        # Stop once everything promised is collected or a page gives
-        # nothing new. Page size is no good for this, it drifts.
-        if expected is not None and len(seen) >= expected:
-            break
-        if len(seen) == before:
-            break
+def collect(rooms, cfg, conn=None, deep=False):
+    """Listings with this many rooms: the newest page, or all of them when `deep`.
+
+    Paid listings come on top of every page and repeat between pages, and an
+    exhausted search is padded with unrelated ones, so the filters are checked
+    again here.
+    """
+    delay, ads, offset = cfg["collector"]["delay"], {}, 0
+    while True:
+        page = fetch(rooms, offset)
+        batch = page.get("data") or []
+        for raw in batch:
+            city = ((raw.get("location") or {}).get("city") or {}).get("id")
+            ad = normalize(raw)
+            if city == LVIV["city_id"] and ad["rooms"] == rooms and raw.get("status") == "active":
+                ads[ad["id"]] = ad
+        total = (page.get("metadata") or {}).get("visible_total_count") or 0
+        offset += PAGE
+        if not deep or not batch or offset >= total or offset > DEEPEST:
+            # Several listings may move between pages while they are being read
+            return Found(list(ads.values()), complete=deep and len(ads) >= total * 0.95)
         time.sleep(delay)
-    return out

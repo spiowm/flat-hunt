@@ -20,14 +20,14 @@ import time
 
 from curl_cffi import requests as http
 
-from . import net
-
-BASE = "https://lun.ua/uk/rent/lviv/flats"
+from . import geo, net
+from .found import Found
 
 # Paths per room count. A mixed list would take twice as long to page
 # through for the same result: the separate paths hold 358 one-room and
 # 355 two-room flats, and neither runs out within fifteen pages.
-ROOM_PATH = {1: "flats-odnokimnatni", 2: "flats-dvokimnatni", 3: "flats-trykimnatni"}
+ROOM_PATH = {1: "flats-odnokimnatni", 2: "flats-dvokimnatni", 3: "flats-trykimnatni",
+             4: "flats-chotyrikimnatni"}
 NBU_RATES = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json"
 IMAGE_CDN = "https://market-images.lunstatic.net/lun-ua/720/960/images/{}.webp"
 
@@ -103,43 +103,57 @@ def _cards_from_html(html):
     return out
 
 
-def fetch_page(session, page, path=None):
-    base = f"https://lun.ua/uk/rent/lviv/{path}" if path else BASE
+def fetch_page(session, page, path):
+    base = f"https://lun.ua/uk/rent/lviv/{path}"
     url = base if page == 1 else f"{base}?page={page}"
-    html = net.with_retry(lambda: session.get(url).text)
-    return _cards_from_html(html)
+
+    def once():
+        r = session.get(url)
+        r.raise_for_status()
+        return r.text
+
+    return _cards_from_html(net.with_retry(once))
 
 
-STREET_SUFFIX = re.compile(r"\s+(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s*$", re.IGNORECASE)
+STREET_TYPE = re.compile(r"\b(вулиця|вул\.?|проспект|просп\.?|провулок|пров\.?|площа|пл\.?)(?=\s|$)", re.IGNORECASE)
+STREET_SUFFIX = re.compile(r"\s+(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s*(\(.*\))?\s*$", re.IGNORECASE)
 
 
-# For cards that came from OLX, header is the listing title, not an
-# address: "Вільна 2 кімнатна квартира". So only what looks like an address
-# is treated as one, otherwise the listing title ends up in the street field.
+def _entities(card):
+    """{"street": "вулиця Лазаренка", "house": "3", "district": "Франківський", ...}"""
+    out = {}
+    for e in card.get("geoEntities") or []:
+        if e.get("name"):
+            out.setdefault(e.get("type"), e["name"].replace("ʼ", "'"))
+    return out
+
+
 def _street(card):
-    """"Варшавська вул., 201-А" -> ("Варшавська, 201-А", precision).
+    """(street with a house number, precision).
 
-    Only LUN's own format is accepted, where the first part ends with the
-    street type. Anything else is a listing title from another site, and a
-    flat title in the address field would break deduplication.
+    The structured address comes first. The header is the fallback, and only in
+    LUN's own format "Варшавська вул., 201-А": for cards that came from OLX the
+    header is the listing title, and a title in the address field would break
+    deduplication.
     """
-    header = (card.get("header") or "").strip()
-    parts = [p.strip() for p in header.split(",")]
-    if not header or not STREET_SUFFIX.search(parts[0]):
+    known = _entities(card)
+    if known.get("street"):
+        name = " ".join(STREET_TYPE.sub("", known["street"]).split())
+        house = known.get("house")
+        return (f"{name}, {house}", "вул+буд") if house else (name, "вул")
+
+    parts = [p.strip() for p in (card.get("header") or "").split(",")]
+    if not STREET_SUFFIX.search(parts[0]):
         return None, None
     name = STREET_SUFFIX.sub("", parts[0]).strip()
-    house = parts[1].strip() if len(parts) > 1 else None
-    if house and re.match(r"^\d", house):
-        return f"{name}, {house}", "вул+буд"
+    if len(parts) > 1 and re.match(r"^\d", parts[1]):
+        return f"{name}, {parts[1]}", "вул+буд"
     return name or None, "вул" if name else None
 
 
-def _first_image(card):
-    images = card.get("images") or []
-    if not images or not isinstance(images[0], dict):
-        return None
-    image_id = images[0].get("imageId")
-    return IMAGE_CDN.format(image_id) if image_id else None
+def _images(card):
+    return [IMAGE_CDN.format(i["imageId"]) for i in card.get("images") or []
+            if isinstance(i, dict) and i.get("imageId")]
 
 
 def _price_uah(card):
@@ -151,26 +165,40 @@ def _price_uah(card):
 
 
 def _commission(card):
+    """The fee comes as a percentage or as a sum, and "100 $" is a typo for 100 %."""
     if card.get("withoutCommission"):
         return "немає"
-    rate = card.get("commissionRate")
-    if card.get("commissionType") == "%" and rate:
-        if rate >= 90:
-            return "повна"
-        if rate >= 40:
-            return "половина"
+    rate, unit = card.get("commissionRate"), card.get("commissionType")
+    price = _price_uah(card)
+    if not rate:
+        return None
+    share = rate
+    if unit in ("грн", "$") and rate not in (50, 100) and price:
+        share = rate * (rates().get("usd", 1.0) if unit == "$" else 1.0) / price * 100
+    if share >= 75:
+        return "повна"
+    if share >= 25:
+        return "половина"
     return None
 
 
-def normalize(card, search):
-    loc = card.get("location") or []
-    lat = lon = None
-    if len(loc) == 2:
-        lon, lat = float(loc[0]), float(loc[1])
+PETS = {"yes": "так", "some": "так", "no": "ні"}
+KIDS = {True: "так", False: "ні"}
+AUTONOMY = {"autonomyWater": "вода", "autonomyHeat": "опалення", "autonomyNet": "інтернет", "autonomyLift": "ліфт"}
+HEATING = {"centralized": "централізоване", "individual": "індивідуальне", "individualGas": "індивідуальне газове"}
 
+
+def normalize(card):
+    known = _entities(card)
     street, conf = _street(card)
     site = (card.get("site") or {}).get("displayName") or "lun.ua"
-    phones = card.get("phones") or []
+    photos = _images(card)
+    # A listing without a house number has a point somewhere on the street, and
+    # one that came from OLX has only the district centre: one point repeats in
+    # fourteen different flats. Such a point is not passed off as an address.
+    loc = card.get("location") or []
+    exact = conf == "вул+буд" or site != "olx.ua"
+    lon, lat = (float(loc[0]), float(loc[1])) if len(loc) == 2 and exact else (None, None)
 
     return {
         "id": f"lun:{card.get('id')}",
@@ -178,74 +206,55 @@ def normalize(card, search):
         "ext_id": str(card.get("id")),
         "url": card.get("urlRaw") or f"https://lun.ua/realty/{card.get('id')}",
         "title": (card.get("header") or "").strip(),
-        "description": re.sub(r"\s+", " ", card.get("text") or "")[:4000],
-        "search_key": search["key"],
-        "people": search["people"],
+        "description": re.sub(r"[ \t]+", " ", card.get("text") or "").strip()[:4000],
         "price": _price_uah(card),
-        "rooms": card.get("roomCount"),
+        "rooms": min(card["roomCount"], 4) if card.get("roomCount") else None,
         "area": card.get("areaTotal"),
         "floor": card.get("floor"),
         "total_floors": card.get("floorCount"),
-        "renovation": None if card.get("withoutRenovation") is None else (
-            "без ремонту" if card.get("withoutRenovation") else None),
+        "renovation": "без ремонту" if card.get("withoutRenovation") else None,
+        "heating": HEATING.get(card.get("heatingSystemName")),
         "house_type": card.get("houseTypeName"),
-        "city": "Львів",
-        "district": (card.get("geo") or "").split(",")[-3].strip() if (card.get("geo") or "").count(",") >= 3 else None,
-        # Address and coordinates arrive ready, no geocoding needed
+        "city": known.get("city", "Львів"),
+        "district": geo.official_district(known.get("district")),
         "street": street,
         "street_conf": conf,
+        "street_kind": geo.kind_of(known.get("street", "")),
         "lat": lat,
         "lon": lon,
-        # The point of the building itself, not a guess from the text
-        "coords_from_source": True,
+        "coords_from_source": lat is not None,
         "is_business": 0 if card.get("isOwner") else 1,
         "commission": _commission(card),
-        "phone": phones[0] if phones else None,
+        "phone": next(iter(card.get("phones") or []), None),
+        "pets": PETS.get(card.get("petsAllowedFull")),
+        "kids": KIDS.get(card.get("childrenAllowed")),
         "backup_power": "є" if card.get("autonomyPower") else None,
+        "blackout": ", ".join(word for key, word in AUTONOMY.items() if card.get(key)) or None,
         "created_time": card.get("insertTime"),
-        "photos": len(card.get("images") or []),
-        "photo_url": _first_image(card),
+        "photos": len(photos),
+        "photo_url": photos[0] if photos else None,
+        "photo_urls": photos,
         "photo_rooms": ", ".join(photo_rooms(card)) or None,
-        # No model needed here: everything it extracted from text is already in fields
-        "llm_done": 1,
     }
 
 
-def _matches(ad, search):
-    if ad["rooms"] and ad["rooms"] != search["rooms_count"]:
-        return False
-    if not ad["price"]:
-        return False
-    return search["price_min"] <= ad["price"] <= search["price_max"]
+def collect(rooms, cfg, conn=None, deep=False):
+    """Listings with this many rooms: the first pages, or all of them when `deep`.
 
-
-def collect(searches, cfg, max_pages=25, delay=None):
-    """A LUN pass, separately for each needed room count.
-
-    Paging continues until exhausted, not up to a fixed limit: a page that
-    gave no new listing is the end of the list. The limit remains only as
-    a safeguard against an endless loop.
+    Paging continues until exhausted, not up to a fixed limit: a page that gave
+    no new listing is the end of the list. The limit remains only as a
+    safeguard against an endless loop.
     """
-    session = _session()
-    delay = cfg["collector"]["delay_between_requests"] if delay is None else delay
-    out, seen = [], set()
-
-    for search in searches:
-        path = ROOM_PATH.get(search.get("rooms_count"))
-        if not path:
-            continue
-        for page in range(1, max_pages + 1):
-            try:
-                batch = fetch_page(session, page, path)
-            except Exception:
-                break
-            fresh = [c for c in batch if c.get("id") not in seen]
-            if not fresh:
-                break
-            for card in fresh:
-                seen.add(card["id"])
-                ad = normalize(card, search)
-                if _matches(ad, search):
-                    out.append(ad)
-            time.sleep(delay)
-    return out
+    session, ads, seen = _session(), [], set()
+    last = 60 if deep else cfg["sources"]["lun"]["fresh_pages"]
+    for page in range(1, last + 1):
+        fresh = [c for c in fetch_page(session, page, ROOM_PATH[rooms]) if c.get("id") not in seen]
+        if not fresh:
+            return Found(ads, complete=deep and bool(ads))
+        for card in fresh:
+            seen.add(card["id"])
+            ad = normalize(card)
+            if ad["rooms"] == rooms:
+                ads.append(ad)
+        time.sleep(cfg["collector"]["delay"])
+    return Found(ads)
