@@ -54,6 +54,28 @@ def state(conn):
     return {tuple(r) for r in conn.execute("SELECT llm_done, llm_tries FROM ads")}
 
 
+def test_answer_in_several_parts(cfg, model):
+    text = json.dumps(GOOD, ensure_ascii=False)
+    parts = [{"text": "Спершу подумаю", "thought": True}, {"text": text[:50]}, {"text": text[50:]}]
+    model[0].append(Answer({"candidates": [{"content": {"parts": parts}, "finishReason": "STOP"}]}))
+    assert llm.analyse(cfg, "", TEXT) == GOOD
+
+
+@pytest.mark.parametrize("answer,reason", [
+    (said(json.dumps(GOOD)[:60], "MAX_TOKENS"), "MAX_TOKENS"),
+    (Answer({"candidates": [{"finishReason": "SAFETY"}]}), "SAFETY"),
+    (Answer({"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}}), "PROHIBITED_CONTENT"),
+    (said("[]"), "STOP"), (said("null"), "STOP"), (Answer("<html>"), "JSONDecodeError"),
+])
+def test_a_text_without_an_answer_is_given_up_after_three_tries(conn, cfg, model, caplog, answer, reason):
+    model[0].append(answer)
+    ids = ads(conn, 1)
+    for _ in range(5):
+        assert llm.enrich(conn, cfg, ids) == 0
+    assert state(conn) == {(-1, 3)} and len(model[1]) == 3, "it does not eat the daily ceiling for ever"
+    assert reason in caplog.text
+
+
 @pytest.mark.parametrize("down", [
     Answer("RESOURCE_EXHAUSTED", 429), Answer("INTERNAL", 500), Answer("UNAVAILABLE", 503),
     Answer("PERMISSION_DENIED", 403),

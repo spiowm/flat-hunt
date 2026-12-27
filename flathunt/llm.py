@@ -88,13 +88,25 @@ def analyse(cfg, title, description, is_business=None):
     if not r.ok:
         log.warning("gemini answered %s: %s", r.status_code, r.text[:200])
         raise Unavailable(str(r.status_code))
+    answer = None
     try:
-        data = _sane(json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"]))
+        answer = r.json()
+        parts = answer["candidates"][0]["content"]["parts"]
+        data = _sane(json.loads("".join(p.get("text", "") for p in parts if not p.get("thought"))))
     except Exception as exc:
-        log.warning("gemini gave no answer: %s", type(exc).__name__)
+        log.warning("gemini gave no answer: %s", _refusal(answer) or type(exc).__name__)
         return None
     _grounded(data, f"{title} {description}", is_business)
     return data
+
+
+def _refusal(answer):
+    """Why the text is missing or cut off: SAFETY, PROHIBITED_CONTENT, MAX_TOKENS."""
+    try:
+        blocked = (answer.get("promptFeedback") or {}).get("blockReason")
+        return blocked or answer["candidates"][0].get("finishReason")
+    except (AttributeError, LookupError, TypeError):
+        return None
 
 
 # Months above this are a sum of money that got into the wrong field
