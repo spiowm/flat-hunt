@@ -478,7 +478,8 @@ async def _page(message, what, pos, conn, cfg, user, prefs, new=False):
         ad_id = ids[pos]
         if what == "s" or await delivery.verify(ad_id, cfg, prefs):
             break
-        ids.pop(pos)
+        if ad_id in ids:            # may have been hidden from another message meanwhile
+            ids.remove(ad_id)
     if not ids:
         text = ("Тут поки порожньо. Натисни «❤️ Зберегти» під оголошенням, і воно з'явиться тут."
                 if what == "s" else

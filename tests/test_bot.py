@@ -388,6 +388,26 @@ def test_an_old_button_does_not_cancel_what_is_due(env, conn, cfg, button):
     asyncio.run(talk())
 
 
+def test_a_flat_hidden_while_it_is_being_checked_takes_nothing_else_with_it(env, conn, monkeypatch):
+    ready(conn)
+    flats(conn, 3)
+    checked = []
+
+    async def gone(ad_id, cfg, prefs):
+        if not checked:             # hidden from another message, and then the site says it is gone
+            checked.append(ad_id)
+            handlers._lists[(1001, "f")].remove(ad_id)
+            return False
+        return True
+
+    async def talk():
+        monkeypatch.setattr(delivery, "verify", gone)
+        await person(env).send(screens.FIND)
+
+    asyncio.run(talk())
+    assert len(handlers._lists[(1001, "f")]) == 2
+
+
 def test_new_filters_keep_what_was_due_and_hide_what_was_there(env, conn, cfg):
     ready(conn)
 
