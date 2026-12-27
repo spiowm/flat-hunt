@@ -24,7 +24,8 @@ MAX_PIXELS = 60_000_000
 
 
 def dhash(image):
-    """64-bit difference hash as a hex string."""
+    """64-bit difference hash as a hex string, None for a blank picture:
+    all the "no photo" placeholders would be one stolen photo."""
     pixels = image.convert("L").resize((HASH_SIZE + 1, HASH_SIZE)).tobytes()
     bits = 0
     index = 0
@@ -34,7 +35,7 @@ def dhash(image):
             if pixels[base + col] > pixels[base + col + 1]:
                 bits |= 1 << index
             index += 1
-    return f"{bits:016x}"
+    return f"{bits:016x}" if bits else None
 
 
 def hash_url(url, timeout=20):

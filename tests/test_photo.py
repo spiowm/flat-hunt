@@ -45,6 +45,10 @@ def test_a_broken_file_has_no_hash(serve):
         assert photo.hash_url("http://x") is None
 
 
+def test_blank_placeholders_are_not_one_stolen_photo():
+    assert photo.dhash(Image.new("RGB", (300, 200), "white")) is None
+
+
 def test_a_picture_that_unpacks_into_a_gigabyte_is_not_opened(serve, monkeypatch):
     serve(picture((300, 200), format="PNG"))
     monkeypatch.setattr(photo, "MAX_PIXELS", 300 * 200 - 1)
