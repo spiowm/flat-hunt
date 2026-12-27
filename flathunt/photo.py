@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 HASH_SIZE = 8
+# Half a megabyte of a blank picture unpacks into half a gigabyte of memory
+MAX_PIXELS = 60_000_000
 
 
 def dhash(image):
@@ -46,7 +48,8 @@ def hash_url(url, timeout=20):
         # Nine by eight pixels are left of the picture anyway
         r = requests.get(url.replace("s=1000x1000", "s=200x200"), timeout=timeout)
         r.raise_for_status()
-        return dhash(Image.open(io.BytesIO(r.content)))
+        image = Image.open(io.BytesIO(r.content))       # reads only the header
+        return dhash(image) if image.width * image.height <= MAX_PIXELS else None
     except Exception:
         return None
 

@@ -43,3 +43,10 @@ def test_a_broken_file_has_no_hash(serve):
     for content in (b"", b"<html>404</html>", picture()[:300]):
         serve(content)
         assert photo.hash_url("http://x") is None
+
+
+def test_a_picture_that_unpacks_into_a_gigabyte_is_not_opened(serve, monkeypatch):
+    serve(picture((300, 200), format="PNG"))
+    monkeypatch.setattr(photo, "MAX_PIXELS", 300 * 200 - 1)
+    monkeypatch.setattr(Image.Image, "convert", lambda *a: pytest.fail("the pixels were read"))
+    assert photo.hash_url("http://x") is None
