@@ -253,6 +253,8 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         return await _answer(query)
     if to == "erase":
         store.forget_user(conn, chat_id)
+        for what in "fs":
+            _lists.pop((chat_id, what), None)
         await _put(query, "Усе видалено. Захочеш повернутися, натисни /start.")
         return await _answer(query)
     if to != "settings" and to not in screens.QUESTIONS:

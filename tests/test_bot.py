@@ -329,6 +329,21 @@ def test_daily_digest_waits_for_the_evening(conn):
     assert not delivery.digest_due(store.get_user(conn, 1001), evening)
 
 
+def test_delete_forgets_the_open_list_too(env, conn):
+    ready(conn)
+    flats(conn, 2)
+
+    async def talk():
+        user = person(env)
+        await user.send(screens.FIND)
+        assert handlers._lists[(1001, "f")]
+        await user.send("/delete")
+        await user.click(Go(to="erase", flow=EDITING).pack())
+
+    asyncio.run(talk())
+    assert not [key for key in handlers._lists if key[0] == 1001]
+
+
 def test_delete_erases_everything(env, conn):
     ready(conn)
     flats(conn, 1)
