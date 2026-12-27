@@ -165,8 +165,10 @@ def _activate(conn, cfg, chat_id, prefs):
     """Start sending: only what appears from now on, and only with filters to go by."""
     if not prefs.ready:
         return False
+    was = store.get_user(conn, chat_id)["state"]
     store.set_user(conn, chat_id, state="active", awaiting=None)
-    delivery.remember_backlog(conn, cfg, chat_id, prefs)
+    if was != "active":             # an old button must not cancel what is due this evening
+        delivery.remember_backlog(conn, cfg, chat_id, prefs)
     return True
 
 

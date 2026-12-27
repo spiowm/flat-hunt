@@ -373,6 +373,21 @@ def test_a_look_at_the_settings_does_not_cancel_the_digest(env, conn, cfg, monke
     asyncio.run(talk())
 
 
+@pytest.mark.parametrize("button", ["resume", "finish"])
+def test_an_old_button_does_not_cancel_what_is_due(env, conn, cfg, button):
+    """Turned on by /pause, and then once more under a message from before that."""
+    ready(conn)
+    flats(conn, 2)
+    env.on(AnswerCallbackQuery).returns(True)
+
+    async def talk():
+        await person(env).send("/settings")
+        await press(env, Go(to=button), env.chat(1001).messages[-1])
+        assert await delivery.deliver(env.bot, conn, cfg) == (2 if button == "resume" else 1)
+
+    asyncio.run(talk())
+
+
 def test_new_filters_keep_what_was_due_and_hide_what_was_there(env, conn, cfg):
     ready(conn)
 
