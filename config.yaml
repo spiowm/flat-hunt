@@ -9,6 +9,8 @@ sources:
     fresh_pages: 1         # 24 cards a page; the full list is read by a deep crawl
   dimria:
     enabled: true
+  relviv:                  # real-estate.lviv.ua
+    enabled: true
 
 collector:
   interval: 600            # seconds between passes

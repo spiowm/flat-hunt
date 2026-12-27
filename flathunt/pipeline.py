@@ -7,12 +7,12 @@ fit at least one active user.
 import logging
 import time
 
-from . import budget, dedup, dimria, geo, layout, llm, lun, market, match, olx, photo, risk, store
+from . import budget, dedup, dimria, geo, layout, llm, lun, market, match, olx, photo, relviv, risk, store
 from .prefs import ROOMS, Prefs
 
 log = logging.getLogger(__name__)
 
-SOURCES = {"olx": olx, "lun": lun, "dimria": dimria}
+SOURCES = {"olx": olx, "lun": lun, "dimria": dimria, "relviv": relviv}
 DEEP = "deep"          # the ledger entry that spaces out full crawls
 
 

@@ -300,6 +300,7 @@ function siteName(ad) {
   if (/(^|\.)olx\.ua$/.test(host)) return 'OLX';
   if (/(^|\.)ria\.com$/.test(host)) return 'DIM.RIA';
   if (/(^|\.)lun\.ua$/.test(host)) return 'ЛУН';
+  if (/(^|\.)real-estate\.lviv\.ua$/.test(host)) return 'Real Estate Lviv';
   return host.replace(/^www\./, '') || ad.sources[0];
 }
 
@@ -779,7 +780,7 @@ function buildFilters() {
     h('div', { class: 'scroll' }, h('div', { class: 'page' },
       when(() => !me.ready, h('div', { class: 'welcome' }, icon('logo', 'logo big'),
         h('div', {}, h('h1', {}, 'Знайдімо тобі квартиру'),
-          h('p', { class: 'muted' }, 'Шукаю оренду у Львові на OLX, ЛУН і DIM.RIA. Досить обрати кімнати й бюджет, решта за бажанням.')))),
+          h('p', { class: 'muted' }, 'Шукаю оренду у Львові на OLX, ЛУН, DIM.RIA і Real Estate Lviv. Досить обрати кімнати й бюджет, решта за бажанням.')))),
       when(() => me.ready, h('div', { class: 'head' }, h('h1', {}, 'Фільтри'))),
 
       part('Хто житиме',

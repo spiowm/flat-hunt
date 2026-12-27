@@ -17,7 +17,8 @@ from ..prefs import FAMILY
 
 CAPTION_LIMIT = 1024
 ROOMS_WORD = {1: "1-кімнатна", 2: "2-кімнатна", 3: "3-кімнатна"}
-SITES = {"olx": "OLX", "olx.ua": "OLX", "dimria": "DIM.RIA", "dom.ria.com": "DIM.RIA", "lun.ua": "ЛУН"}
+SITES = {"olx": "OLX", "olx.ua": "OLX", "dimria": "DIM.RIA", "dom.ria.com": "DIM.RIA", "lun.ua": "ЛУН",
+         "relviv": "Real Estate Lviv"}
 RISK_TITLE = {"high": "Схоже на шахрайство", "medium": "Обережно", "low": "Перевір"}
 
 
