@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from flathunt import cli, pipeline, risk, settings, store
+from flathunt import cli, log, pipeline, risk, settings, store
 from flathunt.found import Found
 
 from .conftest import base_ad, put
@@ -138,6 +138,18 @@ def test_the_log_is_set_up_from_the_env_file(conn, env, tmp_path, monkeypatch):
     cli.main()
     logging.getLogger("flathunt").info("written")
     assert "written" in (tmp_path / "logs" / "flat-hunt.log").read_text(encoding="utf-8")
+
+
+def test_a_secret_never_reaches_the_log(env, tmp_path):
+    """Google names the key in the answer about a suspended one."""
+    env |= {"GEMINI_API_KEY": "AIzaSecret", "TELEGRAM_TOKEN": "42:Secret"}
+    log.setup(tmp_path)
+    try:
+        raise RuntimeError("https://api.telegram.org/bot42:Secret/getMe")
+    except RuntimeError:
+        logging.getLogger("x").exception("Consumer 'api_key:%s' has been suspended", "AIzaSecret")
+    text = (tmp_path / "flat-hunt.log").read_text(encoding="utf-8")
+    assert "has been suspended" in text and "getMe" in text and "Secret" not in text
 
 
 @pytest.mark.parametrize("value", [None, ""])
