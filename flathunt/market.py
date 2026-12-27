@@ -6,6 +6,8 @@ looking. "12% cheaper than similar ones" does.
 from dataclasses import dataclass, field
 from statistics import median
 
+from .prefs import ROOM
+
 ENOUGH = 8          # fewer listings than this is an anecdote, not a market
 
 
@@ -19,12 +21,12 @@ class Market:
 def survey(ads):
     rent, per_m2 = {}, {}
     for ad in ads:
-        if not ad["price"] or not ad["rooms"]:
+        if not ad["price"] or ad["rooms"] is None:
             continue
         for district in {None, ad["district"]}:
             key = min(ad["rooms"], 4), district
             rent.setdefault(key, []).append(ad["price"])
-            if ad["area"]:
+            if ad["area"] and ad["rooms"] != ROOM:
                 per_m2.setdefault(key, []).append(ad["price"] / ad["area"])
     return Market(*({key: median(values) for key, values in groups.items() if len(values) >= ENOUGH}
                     for groups in (rent, per_m2)))
@@ -36,6 +38,10 @@ def versus(ad, market):
 
     Similar means as many rooms and the same area. The plain median by rooms made
     every flat "cheaper than similar ones" for a person whose budget is below it.
+
+    A room has no such comparison. Three quarters of the listings give the area
+    of the whole flat, and in the rest the rent does not depend on it at all: the
+    correlation over 21 rooms is -0.04, and 12 m² may cost more than 25.
     """
     if not ad.get("price") or not ad.get("rooms") or not ad.get("area"):
         return None

@@ -2,7 +2,7 @@
 
 import pytest
 
-from flathunt import dedup, llm, room, store
+from flathunt import dedup, llm, market, room, store
 from flathunt.prefs import ROOM
 
 from .conftest import base_ad, put
@@ -12,6 +12,20 @@ from .test_web import FILTERS, ask  # noqa: F401
 
 def a_room(**over):
     return base_ad(**({"rooms": ROOM, "price": 6000, "area": None} | over))
+
+
+# --------------------------------------------------------------------------
+# The market
+# --------------------------------------------------------------------------
+
+def test_rooms_have_a_median_rent_and_no_price_per_metre():
+    prices = market.survey(
+        [a_room(price=5000 + i * 200, area=15, district=None) for i in range(12)]
+        + [base_ad(price=18000 + i * 200, district=None) for i in range(12)])
+    assert 5000 < prices.rent[(ROOM, None)] < 8000
+    assert prices.rent[(1, None)] >= 18000, "cheap rooms do not pull the flats down"
+    assert not [key for key in prices.per_m2 if key[0] == ROOM]
+    assert market.versus(a_room(area=15), prices) is None
 
 
 # --------------------------------------------------------------------------
