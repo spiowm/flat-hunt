@@ -21,6 +21,9 @@ COPY flathunt/ ./flathunt/
 COPY config.yaml ./
 RUN uv sync --locked --no-dev
 
+# The web server sends these to every browser that can unpack them
+RUN gzip -9 --keep flathunt/webapp/*
+
 RUN mkdir -p /data
 VOLUME ["/data"]
 EXPOSE 8080
