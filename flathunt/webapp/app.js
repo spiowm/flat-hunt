@@ -318,7 +318,7 @@ function costLine(ad) {
 function walkLine(ad, long = false) {
   if (!place()) return null;
   const to = long ? ` до «${place()}»` : '';
-  if (ad.walk == null) return 'Час пішки невідомий: адреси немає';
+  if (ad.walk == null) return `Час пішки невідомий: ${ad.address ? 'адресу не знайдено на мапі' : 'адреси немає'}`;
   if (precision(ad) === 'district') return `Адреси немає, від центру району ~${ad.walk} хв${to}`;
   const sure = precision(ad) === 'house' && ad.walk_exact;
   return `${sure ? '' : '~'}${ad.walk} хв пішки${to}`;
@@ -440,7 +440,7 @@ function photoBox(ad, size) {
 }
 
 const priceButton = (ad) => h('h2', { class: 'price' }, h('button', {
-  type: 'button', 'data-open': ad.id, onclick: () => openAd(ad.id), 'aria-label': `${money(ad.price)}, ${facts(ad)}, ${address(ad)}`,
+  type: 'button', 'data-open': ad.id, onclick: () => openAd(ad.id), 'aria-label': [money(ad.price), facts(ad), address(ad)].filter(Boolean).join(', '),
 }, money(ad.price)));
 
 function card(ad, actions) {
