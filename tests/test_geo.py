@@ -230,6 +230,12 @@ def test_nothing_to_look_for(cfg, monkeypatch, text):
     assert geo.find_place(text, cfg) is None
 
 
+@pytest.mark.parametrize("text", ["ЛНУ", "лну ім. Франка", "ЛНУ ім. Івана Франка", "Франка"])
+def test_the_university_by_any_of_its_names(cfg, monkeypatch, text):
+    monkeypatch.setattr(geo.requests, "get", lambda *a, **k: pytest.fail("this place is known"))
+    assert geo.find_place(text, cfg)[0] == "ЛНУ ім. Франка"
+
+
 def test_an_unnamed_place_is_called_as_the_person_called_it(cfg, monkeypatch):
     found = [{"properties": {"city": "Львів"}, "geometry": {"coordinates": [24.01, 49.81]}}]
     monkeypatch.setattr(geo.requests, "get", lambda *a, **k: Answer({"features": found}))
