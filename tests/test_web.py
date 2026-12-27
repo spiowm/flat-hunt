@@ -129,6 +129,38 @@ def test_listing_page_is_honest_about_the_address(ask, conn):
     assert gone[0] == 404
 
 
+def test_silent_site_does_not_keep_the_listing_from_a_person(ask, conn, monkeypatch):
+    async def hangs(ad_id, cfg, prefs):
+        await asyncio.sleep(60)
+
+    async def breaks(ad_id, cfg, prefs):
+        raise OSError("disk")
+
+    monkeypatch.setattr(web, "PATIENCE", 0.05)
+    put(conn, id="olx:1", description="Дві кімнати")
+    for site in (hangs, breaks):
+        monkeypatch.setattr(delivery, "verify", site)
+        status, page = ask(("GET", "/api/ads/olx:1"))[0]
+        assert (status, page["description"], page["gone"]) == (200, "Дві кімнати", False), site.__name__
+
+
+def test_site_is_not_asked_twice_in_a_row_nor_too_often(ask, conn, monkeypatch):
+    asked = []
+
+    async def verify(ad_id, cfg, prefs):
+        asked.append(ad_id)
+        return True
+
+    monkeypatch.setattr(delivery, "verify", verify)
+    for i in range(40):
+        put(conn, id=f"olx:{i}", ext_id=str(i), url=f"https://x/{i}")
+    ask(("GET", "/api/ads/olx:0"), ("GET", "/api/ads/olx:0"), ("POST", "/api/ads/olx:0/react", {"kind": "rented"}))
+    assert asked == ["olx:0"]
+    asked.clear()
+    assert {status for status, _ in ask(*(("GET", f"/api/ads/olx:{i}") for i in range(40)))} == {200}
+    assert len(asked) == web.CHECKS_PER_MINUTE
+
+
 def test_unknown_reaction_and_unknown_place(ask, conn, monkeypatch):
     monkeypatch.setattr(geo, "find_place", lambda q, cfg: None)
     put(conn, id="olx:1")

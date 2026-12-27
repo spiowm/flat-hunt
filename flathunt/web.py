@@ -6,6 +6,7 @@ token, so there are no passwords or sessions of our own.
 import asyncio
 import json
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,8 +24,16 @@ PAGE = Path(__file__).parent / "webapp"
 FRESH = timedelta(hours=24)          # a leaked initData must not work forever
 PER_REQUEST = 20
 STALE = timedelta(hours=1)
+# Opening a listing asks its site whether it is still there. The sites refuse those
+# who ask too often, and the collector comes from the same address
+CHECKS_PER_MINUTE = 30
+CHECKED_FOR = 600                    # seconds an answer of the site is good for
+PATIENCE = 5                         # seconds a person waits for that answer
+# The pool of threads may be as small as five, and the static files need it too
+THREADS = 3
 
 CONN, CFG = web.AppKey("conn", object), web.AppKey("cfg", dict)
+CHECKED, OUTSIDE = web.AppKey("checked", dict), web.AppKey("outside", asyncio.Semaphore)
 USER, PREFS = web.RequestKey("user", object), web.RequestKey("prefs", Prefs)
 
 
@@ -197,13 +206,45 @@ async def ads(request):
                               "items": [_brief(ad, prefs, prices, reacted, viewed) for ad in part]})
 
 
+def _due(checked, key):
+    """Whether to ask the site now. `checked` remembers when each question was asked."""
+    now = time.monotonic()
+    for old in [k for k, at in checked.items() if now - at > CHECKED_FOR]:
+        del checked[old]
+    if key in checked or sum(now - at < 60 for at in checked.values()) >= CHECKS_PER_MINUTE:
+        return False
+    checked[key] = now
+    return True
+
+
+async def _alive(request, row):
+    """False when the listing has been taken down. No answer in time counts as alive:
+    everything there is to show is in the database already."""
+    app, prefs = request.app, request[PREFS]
+    # The place is a part of the key, because the check also finds the way to it
+    if app[OUTSIDE].locked() or not _due(app[CHECKED], (row["id"], prefs.place_lat, prefs.place_lon)):
+        return True
+
+    async def check():
+        async with app[OUTSIDE]:
+            try:
+                return await delivery.verify(row["id"], app[CFG], prefs)
+            except Exception:
+                log.exception("check of %s failed", row["id"])
+                return True
+
+    task = asyncio.create_task(check())
+    done, _ = await asyncio.wait({task}, timeout=PATIENCE)
+    return task.result() if done else True
+
+
 async def ad_page(request):
     conn, cfg, chat_id, prefs = request.app[CONN], request.app[CFG], request[USER]["chat_id"], request[PREFS]
     row = store.current(conn, request.match_info["id"])
     if row is None:
         return web.json_response({"error": "gone"}, status=404)
     ad_id = row["id"]
-    alive = await delivery.verify(ad_id, cfg, prefs)
+    alive = await _alive(request, row)
     row = store.get_ad(conn, ad_id)
     ad = delivery.dress(conn, cfg, row, prefs)
     store.mark_sent(conn, chat_id, [ad_id], "browse")
@@ -230,7 +271,7 @@ async def react(request):
     store.react(conn, chat_id, ad_id, kind)
     store.log_event(conn, chat_id, kind or "unreact", ad_id, where="app")
     if kind == "rented":
-        await delivery.verify(ad_id, request.app[CFG], request[PREFS])
+        await _alive(request, row)
     return web.json_response({"ok": True})
 
 
@@ -268,6 +309,7 @@ async def health(request):
 def build(conn, cfg):
     app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     app[CONN], app[CFG] = conn, cfg
+    app[CHECKED], app[OUTSIDE] = {}, asyncio.Semaphore(THREADS)
     app.add_routes([
         web.get("/", index), web.get("/health", health),
         web.get("/api/me", me), web.post("/api/count", count), web.post("/api/prefs", save),
