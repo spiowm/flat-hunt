@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -24,6 +25,10 @@ PAGE = Path(__file__).parent / "webapp"
 FRESH = timedelta(hours=24)          # a leaked initData must not work forever
 PER_REQUEST = 20
 STALE = timedelta(hours=1)
+# One answer takes a tenth of a second of the only thread, and the bot waits meanwhile.
+# The page itself stays far below this even when somebody plays with the filters
+REQUESTS_PER_MINUTE = 120
+PLACES_PER_MINUTE = 10               # each one stands in the queue to the public geocoders
 # Opening a listing asks its site whether it is still there. The sites refuse those
 # who ask too often, and the collector comes from the same address
 CHECKS_PER_MINUTE = 30
@@ -33,8 +38,20 @@ PATIENCE = 5                         # seconds a person waits for that answer
 THREADS = 3
 
 CONN, CFG = web.AppKey("conn", object), web.AppKey("cfg", dict)
+PACE = web.AppKey("pace", dict)
 CHECKED, OUTSIDE = web.AppKey("checked", dict), web.AppKey("outside", asyncio.Semaphore)
 USER, PREFS = web.RequestKey("user", object), web.RequestKey("prefs", Prefs)
+
+
+def _hurries(app, key, limit):
+    """Whether there were already `limit` requests with this key within a minute."""
+    now, times = time.monotonic(), app[PACE].setdefault(key, deque())
+    while times and now - times[0] > 60:
+        times.popleft()
+    if len(times) >= limit:
+        return True
+    times.append(now)
+    return False
 
 
 def _enter(request):
@@ -49,6 +66,8 @@ def _enter(request):
             raise ValueError("stale init data")
     except ValueError:
         return web.json_response({"error": "unauthorized"}, status=401)
+    if _hurries(request.app, init.user.id, REQUESTS_PER_MINUTE):
+        return web.json_response({"error": "too many"}, status=429)
     user = handlers.admit(conn, cfg, init.user)
     if user is None:
         return web.json_response({"error": "full"}, status=403)
@@ -278,7 +297,10 @@ async def react(request):
 
 
 async def place(request):
-    found = await asyncio.to_thread(geo.find_place, request.query.get("q", ""), request.app[CFG])
+    if _hurries(request.app, ("place", request[USER]["chat_id"]), PLACES_PER_MINUTE):
+        return web.json_response({"error": "too many"}, status=429)
+    async with request.app[OUTSIDE]:
+        found = await asyncio.to_thread(geo.find_place, request.query.get("q", ""), request.app[CFG])
     store.log_event(request.app[CONN], request[USER]["chat_id"], "place", how="app", found=bool(found))
     if not found:
         return web.json_response({"error": "not found"}, status=404)
@@ -311,7 +333,7 @@ async def health(request):
 def build(conn, cfg):
     app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
     app[CONN], app[CFG] = conn, cfg
-    app[CHECKED], app[OUTSIDE] = {}, asyncio.Semaphore(THREADS)
+    app[PACE], app[CHECKED], app[OUTSIDE] = {}, {}, asyncio.Semaphore(THREADS)
     app.add_routes([
         web.get("/", index), web.get("/health", health),
         web.get("/api/me", me), web.post("/api/count", count), web.post("/api/prefs", save),

@@ -177,6 +177,28 @@ def test_unknown_reaction_and_unknown_place(ask, conn, monkeypatch):
     assert store.reactions(conn, 1001) == {}
 
 
+def test_one_person_cannot_take_the_service_from_the_others(ask, monkeypatch):
+    looked = []
+    monkeypatch.setattr(geo, "find_place", lambda q, cfg: looked.append(q))
+    places = ask(*[("GET", "/api/place?q=Наукова")] * 12)
+    assert [status for status, _ in places] == [404] * 10 + [429] * 2 and len(looked) == 10
+
+    monkeypatch.setattr(web, "REQUESTS_PER_MINUTE", 3)
+    mine = ask(*[("GET", "/api/me")] * 4)
+    assert [status for status, _ in mine] == [200] * 3 + [429]
+
+
+def test_limit_of_one_person_does_not_touch_another(conn, cfg, monkeypatch):
+    monkeypatch.setattr(web, "REQUESTS_PER_MINUTE", 1)
+
+    async def go():
+        async with TestClient(TestServer(web.build(conn, cfg))) as client:
+            for uid, status in ((1001, 200), (1001, 429), (1002, 200)):
+                r = await client.get("/api/me", headers={"Authorization": signed(uid=uid)})
+                assert r.status == status, uid
+    asyncio.run(go())
+
+
 def test_health_notices_a_dead_collector(ask, conn):
     assert ask(("GET", "/health"))[0][0] == 503
     store.log_run(conn, "olx", 10, 1)
