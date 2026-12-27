@@ -57,8 +57,11 @@ class People(BaseMiddleware):
         if who is None or who.is_bot or (chat and chat.type != ChatType.PRIVATE):
             return None
         if isinstance(event, ChatMemberUpdated):
-            # Blocking the bot after /delete must not bring the person back
+            # Blocking the bot after /delete must not bring the person back,
+            # and blocking it to come in again must not lift a ban
             user = store.get_user(self.conn, who.id)
+            if user is not None and user["state"] == "banned":
+                return None
         else:
             user = admit(self.conn, self.cfg, who)
         if user is None:

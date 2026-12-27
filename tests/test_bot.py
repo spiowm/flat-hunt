@@ -387,6 +387,18 @@ def test_a_group_that_removes_the_bot_does_not_silence_the_private_chat(env, con
     assert store.get_user(conn, 1001)["state"] == "active"
 
 
+def test_a_ban_outlives_a_block(env, conn):
+    ready(conn)
+    store.set_user(conn, 1001, state="banned")
+
+    async def talk():
+        await from_telegram(env, "kicked", PRIVATE)
+        await from_telegram(env, "member", PRIVATE)
+
+    asyncio.run(talk())
+    assert store.get_user(conn, 1001)["state"] == "banned"
+
+
 def test_strangers_in_a_group_do_not_take_the_places(env, conn, cfg):
     cfg["bot"]["max_users"] = 1
     asyncio.run(env.dispatcher.feed_update(env.bot, Update(update_id=9, message=TelegramMessage(
