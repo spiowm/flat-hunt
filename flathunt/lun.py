@@ -13,7 +13,6 @@ is unnecessary here because the data arrives structured.
 Listings live in the Next.js streaming payload (self.__next_f), not in
 plain HTML, so the page has to be reassembled before parsing.
 """
-import contextlib
 import json
 import re
 import time
@@ -80,6 +79,7 @@ def rates():
     return _rates
 
 
+LIST_KEY = '"realties":'
 TEXT_ROW = re.compile(rb"(?:^|\n)([0-9a-f]+):T([0-9a-f]+),")
 
 
@@ -96,36 +96,19 @@ def _long_texts(payload):
     return texts
 
 
-def _cards_from_html(html):
-    """Reassemble the Next.js streaming payload and pull the card arrays out of it."""
+def parse_page(html):
+    """(cards, how many listings the whole list has), from the Next.js streaming payload."""
     chunks = re.findall(r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)', html)
-    if not chunks:
-        return []
     payload = "".join(json.loads(f'"{c}"') for c in chunks)
-    texts = _long_texts(payload)
-
-    out, pos = [], 0
-    while True:
-        i = payload.find('"cards":[', pos)
-        if i < 0:
-            break
-        start = payload.index("[", i)
-        depth, j = 0, start
-        while j < len(payload):
-            if payload[j] == "[":
-                depth += 1
-            elif payload[j] == "]":
-                depth -= 1
-                if depth == 0:
-                    j += 1
-                    break
-            j += 1
-        with contextlib.suppress(json.JSONDecodeError):
-            out.extend(json.loads(payload[start:j]))
-        pos = j
-    for card in out:
+    start = payload.find(LIST_KEY)
+    if start < 0:
+        # An empty answer would look like the end of the list
+        raise RuntimeError("no listings found, the markup has changed")
+    realties, _ = json.JSONDecoder().raw_decode(payload, start + len(LIST_KEY))
+    cards, texts = realties["cards"], _long_texts(payload)
+    for card in cards:
         card["text"] = texts.get(card.get("text"), card.get("text"))
-    return out
+    return cards, realties["totalGroupedCount"]
 
 
 def fetch_page(session, page, path):
@@ -137,7 +120,7 @@ def fetch_page(session, page, path):
         r.raise_for_status()
         return r.text
 
-    return _cards_from_html(net.with_retry(once))
+    return parse_page(net.with_retry(once))
 
 
 STREET_TYPE = re.compile(r"\b(вулиця|вул\.?|проспект|просп\.?|провулок|пров\.?|площа|пл\.?)(?=\s|$)", re.IGNORECASE)
@@ -270,16 +253,16 @@ def collect(rooms, cfg, conn=None, deep=False):
     no new listing is the end of the list. The limit remains only as a
     safeguard against an endless loop.
     """
-    session, ads, seen = _session(), [], set()
+    session, ads, seen, total = _session(), [], set(), 0
     last = 60 if deep else cfg["sources"]["lun"]["fresh_pages"]
     for page in range(1, last + 1):
-        fresh = [c for c in fetch_page(session, page, ROOM_PATH[rooms]) if c.get("id") not in seen]
-        if not fresh:
-            return Found(ads, complete=deep and bool(ads))
-        for card in fresh:
-            seen.add(card["id"])
-            ad = normalize(card)
-            if ad["rooms"] == rooms:
-                ads.append(ad)
+        cards, count = fetch_page(session, page, ROOM_PATH[rooms])
+        total = max(total, count)
+        fresh = {c["id"]: c for c in cards if c["id"] not in seen}
+        seen.update(fresh)
+        ads += [ad for ad in map(normalize, fresh.values()) if ad["rooms"] == rooms]
         time.sleep(cfg["collector"]["delay"])
-    return Found(ads)
+        if not fresh or len(seen) >= total:
+            break
+    # An empty page in the middle of the list looks like its end
+    return Found(ads, complete=deep and len(seen) >= total * 0.95 > 0)

@@ -1,7 +1,39 @@
 """Answers of the sites: trimmed copies of the real ones of 27 December 2026."""
 import json
 
+import pytest
+
 from flathunt import lun
+
+
+class Site:
+    """Gives the prepared pages one after another. An exception among them is raised."""
+
+    def __init__(self, *pages):
+        self.pages, self.asked = list(pages), []
+
+    def get(self, url, **_):
+        self.asked.append(url)
+        page = self.pages.pop(0)
+        if isinstance(page, Exception):
+            raise page
+        return Answer(page)
+
+
+class Answer:
+    status_code = 200
+
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        pass
+
+
+def serve(monkeypatch, source, *pages):
+    site = Site(*pages)
+    monkeypatch.setattr(source.http, "Session", lambda **_: site)
+    return site
 
 
 def lun_card(ext_id=1, **over):
@@ -28,4 +60,33 @@ def test_lun_long_description_is_read_from_its_own_row():
     first, second = "🏡 Квартира на вул. Новий Світ. " * 40, "Подобово!\n66:T5,не рядок " * 50
     page = lun_page([lun_card(1, text="$66"), lun_card(2, text="$67"), lun_card(3, text="$100 на місяць")],
                     rows=text_row("66", first) + text_row("67", second))
-    assert [c["text"] for c in lun._cards_from_html(page)] == [first, second, "$100 на місяць"]
+    assert [c["text"] for c in lun.parse_page(page)[0]] == [first, second, "$100 на місяць"]
+
+
+def test_lun_bracket_in_a_description_does_not_lose_the_page():
+    """Brackets used to be counted, so one smile emptied the page, like the end of the list."""
+    cards, total = lun.parse_page(lun_page([lun_card(1, text="Чекаємо на вас :]"), lun_card(2)], 2))
+    assert ([c["id"] for c in cards], total) == ([1, 2], 2)
+
+
+def test_lun_is_read_until_its_own_total(cfg, monkeypatch):
+    pages = [lun_page([lun_card(1), lun_card(2)], 3), lun_page([lun_card(2), lun_card(3)], 3)]
+    site = serve(monkeypatch, lun, *pages)
+    found = lun.collect(1, cfg, deep=True)
+    assert found.live == ["lun:1", "lun:2", "lun:3"]
+    assert found.complete
+    assert len(site.asked) == 2, "no page is asked after the last one"
+
+
+def test_lun_empty_page_in_the_middle_is_not_the_end(cfg, monkeypatch):
+    """Two such crawls in a row would take down everything after that page."""
+    serve(monkeypatch, lun, lun_page([lun_card(i) for i in range(24)], 30), lun_page([], 30))
+    found = lun.collect(1, cfg, deep=True)
+    assert len(found.ads) == 24
+    assert not found.complete
+
+
+def test_lun_page_without_the_list_is_an_error(cfg, monkeypatch):
+    serve(monkeypatch, lun, "<html><title>Just a moment...</title></html>")
+    with pytest.raises(RuntimeError):
+        lun.collect(1, cfg)
