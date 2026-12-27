@@ -188,13 +188,13 @@ async def _favourites_news(bot, conn, user):
     for ad in store.favourites(conn, chat_id):
         name = cards.escape(ad["street"] or ad["title"] or "квартира")
         if (ad["misses"] or 0) >= store.MISS_LIMIT:
-            store.react(conn, chat_id, ad["id"], "gone")
             await bot.send_message(chat_id, f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}.")
+            store.react(conn, chat_id, ad["id"], "gone")        # after sending, so that a failure repeats it
         elif drop := store.drop_between(ad["saved_price"], ad["price"]):
-            store.react(conn, chat_id, ad["id"], "like")        # remembers the new price
             await bot.send_message(
                 chat_id, f"📉 Збережена квартира подешевшала на {cards.money(drop)}: "
                          f"<b>{name}</b>, тепер {cards.money(ad['price'])}.\n{ad['url']}")
+            store.react(conn, chat_id, ad["id"], "like")        # remembers the new price
 
 
 async def deliver(bot, conn, cfg):

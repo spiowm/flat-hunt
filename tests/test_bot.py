@@ -327,6 +327,28 @@ def test_a_group_that_removes_the_bot_does_not_silence_the_private_chat(env, con
     assert store.get_user(conn, 1001)["state"] == "active"
 
 
+def test_news_about_a_saved_flat_survives_a_broken_connection(env, conn, cfg, monkeypatch):
+    ready(conn)
+    flats(conn, 1)
+    store.react(conn, 1001, "olx:0", "like")
+    store.mark_gone(conn, "olx:0")
+    real, broken = type(env.bot).send_message, [True]
+
+    async def flaky(bot, *args, **kwargs):
+        if broken.pop() if broken else False:
+            raise TelegramNetworkError(method=SendMessage(chat_id=1001, text="-"), message="timeout")
+        return await real(bot, *args, **kwargs)
+
+    monkeypatch.setattr(type(env.bot), "send_message", flaky)
+
+    async def talk():
+        for _ in range(3):
+            await delivery.deliver(env.bot, conn, cfg)
+
+    asyncio.run(talk())
+    assert [m.text[:1] for m in env.calls.all(SendMessage)] == ["😔"], "told once, after the failure"
+
+
 # --------------------------------------------------------------------------
 # Leaving no trace, and buttons that keep working
 # --------------------------------------------------------------------------
