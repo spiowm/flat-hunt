@@ -920,6 +920,7 @@ function recount() {
 
 async function saveFilters() {
   const el = $('#apply');
+  if (document.activeElement.matches('.field')) document.activeElement.blur();
   if (missing()) return;
   el.disabled = true;
   const sent = structuredClone(draft);
@@ -1495,8 +1496,19 @@ nativeBack?.onClick(goBack);
 tg?.onEvent?.('themeChanged', onTheme);
 tg?.onEvent?.('fullscreenChanged', applyTheme);
 darkSystem.addEventListener('change', onTheme);
-document.addEventListener('focusin', ({ target }) => document.body.classList.toggle('typing', target.matches('.field')));
-document.addEventListener('focusout', () => document.body.classList.remove('typing'));
+
+// The tabs come back a moment after the typing: at once they would move the button from under
+// the finger that has just left the field for it, and take the second tap of a double one
+let typing;
+document.addEventListener('focusin', ({ target }) => {
+  if (!target.matches('.field')) return;
+  clearTimeout(typing);
+  document.body.classList.add('typing');
+});
+document.addEventListener('focusout', () => {
+  clearTimeout(typing);
+  typing = setTimeout(() => document.body.classList.remove('typing'), 400);
+});
 
 applyTheme();
 tg?.expand?.();
