@@ -31,6 +31,8 @@ Surfaces and text come from the Telegram theme, so the app follows any theme the
 
 System font. 16/1.45 for text, 14 for hints, 12 for tab labels, 17/600 for section headings, 20/600 for the price in a list, 26/600 for the price of an open listing. Two weights: 400 and 600. Sentence case everywhere. Prices use tabular figures and a non-breaking space: `17 500 ₴`. Estimates are rounded to hundreds and marked: `≈ 24 700 ₴`.
 
+Phones enlarge text up to 200%. Words stay whole then: the options go into fewer columns and the switch in the header moves to its own line.
+
 ## Space and shape
 
 - Side margin 16 px, content no wider than 640 px. Steps: 4, 8, 12, 16, 20.
