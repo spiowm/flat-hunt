@@ -11,6 +11,8 @@ dependencies = [
     # Perceptual photo hash for deduplication
     "pillow>=11.0",
     "aiogram>=3.34,<4",
+    # The web app has its own server, so this is not only what aiogram brings
+    "aiohttp>=3.9",
 ]
 
 [project.scripts]
