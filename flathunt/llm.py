@@ -74,6 +74,9 @@ def analyse(cfg, title, description, is_business=None):
         "generationConfig": {
             "responseMimeType": "application/json",
             "responseSchema": SCHEMA,
+            # An answer takes about a hundred tokens. A model that starts to repeat
+            # itself would otherwise go on, and be paid for, up to 64 thousand
+            "maxOutputTokens": 2048,
             # Extracting facts from a short description needs no reasoning,
             # and thinking is billed as output tokens at the highest rate:
             # without this line every call spent three to seven hundred

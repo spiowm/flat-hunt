@@ -54,6 +54,19 @@ def state(conn):
     return {tuple(r) for r in conn.execute("SELECT llm_done, llm_tries FROM ads")}
 
 
+def test_request(cfg, model):
+    answers, calls = model
+    answers.append(said(GOOD))
+    assert llm.analyse(cfg, "Здам {дім}", TEXT) == GOOD
+    url, sent = calls[0]
+    assert KEY not in url and "params" not in sent, "an address gets into errors and logs"
+    assert sent["headers"] == {"x-goog-api-key": KEY}
+    config = sent["json"]["generationConfig"]
+    assert config["responseMimeType"] == "application/json" and config["responseSchema"] == llm.SCHEMA
+    assert config["maxOutputTokens"] <= 4096
+    assert "Здам {дім}" in sent["json"]["contents"][0]["parts"][0]["text"]
+
+
 def test_answer_in_several_parts(cfg, model):
     text = json.dumps(GOOD, ensure_ascii=False)
     parts = [{"text": "Спершу подумаю", "thought": True}, {"text": text[:50]}, {"text": text[50:]}]
