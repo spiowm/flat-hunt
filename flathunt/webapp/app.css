@@ -163,7 +163,8 @@ fieldset > .hint { margin-bottom: 12px; }
 .tools .chip { min-height: 44px; align-items: center; }
 .tools .chip input:checked + span { border-color: var(--accent-text); background: none; color: var(--accent-text); }
 .head .switch { font-size: 14px; gap: 8px; }
-.card { position: relative; padding: 16px 0; border-bottom: 1px solid var(--line); }
+/* The clip margin leaves room for the focus ring of the icon at the edge */
+.card { position: relative; padding: 16px 0; border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 480px; overflow-clip-margin: 16px; }
 .card .photo { margin-bottom: 8px; }
 .photo { position: relative; aspect-ratio: 16 / 10; border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
