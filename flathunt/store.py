@@ -581,15 +581,21 @@ def drop_between(before, after):
 
 
 def record_price(conn, ad_id, price):
-    """Price snapshot, when it has changed."""
+    """Remember the price: a new line for a decision of the seller, the same line for the rate.
+
+    Three prices out of five are in dollars, and a line for every move of the
+    rate made two thousand of them a day. The first price stays as it was, since
+    discounts are counted from it.
+    """
     if price is None:
         return
-    prev = conn.execute(
-        "SELECT price FROM price_history WHERE ad_id = ? ORDER BY ts DESC LIMIT 1", (ad_id,)
-    ).fetchone()
-    if prev is None or prev["price"] != price:
+    lines = conn.execute(
+        "SELECT rowid, price FROM price_history WHERE ad_id = ? ORDER BY ts, rowid", (ad_id,)).fetchall()
+    if not lines or abs(price - lines[-1]["price"]) > lines[-1]["price"] * RATE_NOISE:
         conn.execute("INSERT OR IGNORE INTO price_history (ad_id, price, ts) VALUES (?, ?, ?)",
                      (ad_id, price, now()))
+    elif len(lines) > 1 and price != lines[-1]["price"]:
+        conn.execute("UPDATE OR IGNORE price_history SET price = ? WHERE rowid = ?", (price, lines[-1]["rowid"]))
 
 
 def refresh_market_signals(conn):
@@ -613,7 +619,7 @@ def refresh_market_signals(conn):
 def market_signals(conn, ad_id, first_seen):
     """Signals from history: price drop and how long it has been listed."""
     rows = conn.execute(
-        "SELECT price, ts FROM price_history WHERE ad_id = ? ORDER BY ts", (ad_id,)
+        "SELECT price FROM price_history WHERE ad_id = ? ORDER BY ts, rowid", (ad_id,)
     ).fetchall()
     drop = drop_between(rows[0]["price"], rows[-1]["price"]) if len(rows) > 1 else None
     days = None

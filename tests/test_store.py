@@ -56,3 +56,25 @@ def test_a_crawl_does_not_rewrite_what_has_not_changed(conn):
     before = conn.total_changes
     store.mark_missing(conn, "olx", 1, ["olx:1"])
     assert conn.total_changes - before == 1, "only the temporary list of what was seen"
+
+
+def history(conn, *prices):
+    for price in prices:
+        store.record_price(conn, "olx:1", price)
+        conn.execute("UPDATE ads SET price = ? WHERE id = 'olx:1'", (price,))
+    store.refresh_market_signals(conn)
+    lines = [r["price"] for r in conn.execute("SELECT price FROM price_history ORDER BY ts, rowid")]
+    return lines, store.get_ad(conn, "olx:1")["price_drop"]
+
+
+def test_the_rate_leaves_no_trail_in_the_price_history(conn):
+    """Every move of the dollar used to add a line for three listings out of five."""
+    put(conn, id="olx:1")
+    assert history(conn, 27000, 27050, 26900, 27100) == ([27000], None)
+    assert history(conn, 25000, 24950, 24900) == ([27000, 24900], 2100), "the discount counts to today's price"
+    assert history(conn, 26950) == ([27000, 24900, 26950], None)
+
+
+def test_small_steps_down_add_up_to_a_discount(conn):
+    put(conn, id="olx:1")
+    assert history(conn, 10000, 9850, 9700) == ([10000, 9700], 300)
