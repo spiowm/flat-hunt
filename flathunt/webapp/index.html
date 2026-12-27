@@ -61,7 +61,8 @@
   <button type="button" data-tab="filters"><svg class="icon"><use href="#i-sliders"/></svg><span>Фільтри</span></button>
 </nav>
 
-<div id="toast" role="status" hidden></div>
+<!-- The outer one is always there: a live region that appears together with its text is not read out -->
+<div role="status"><div id="toast" hidden></div></div>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 
 <noscript>Для роботи застосунку потрібен JavaScript.</noscript>

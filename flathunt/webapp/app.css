@@ -105,7 +105,7 @@ fieldset > legend + * { clear: both; }
 fieldset > legend + .chips { padding-top: 6px; }
 fieldset > .hint { margin-bottom: 12px; }
 .hint { color: var(--muted); font-size: 14px; line-height: 1.4; }
-.hint:empty { display: none; }
+.hint:empty { margin: 0; }
 .below { margin-top: 8px; }
 .chips { display: grid; gap: 8px; margin-top: 8px; }
 .chips + .chips, .chips + .hint, .hint + .chips { margin-top: 8px; }

@@ -691,8 +691,8 @@ function change(patch) {
   recount();
 }
 
-function chips({ name, many, options, on, pick, cols }) {
-  return h('div', { class: `chips cols-${cols}` }, options.map(([value, text, full]) => {
+function chips({ name, label, many, options, on, pick, cols }) {
+  return h('div', { class: `chips cols-${cols}`, role: label && 'radiogroup', 'aria-label': label }, options.map(([value, text, full]) => {
     const input = h('input', { type: many ? 'checkbox' : 'radio', name, onchange: () => { haptic(); pick(value); } });
     syncs.push(() => { input.checked = on(value); });
     return h('label', { class: full ? 'chip full' : 'chip' }, input, h('span', {}, text));
@@ -826,9 +826,9 @@ function placePart() {
 }
 
 function buildFilters() {
-  const apply = h('button', { type: 'button', class: 'btn main wide', id: 'apply', onclick: saveFilters });
+  const apply = h('button', { type: 'button', class: 'btn main wide', id: 'apply', 'aria-live': 'polite', onclick: saveFilters });
   const more = when(() => draft.household === 'friends', h('div', {}, h('p', { class: 'hint', style: 'margin-top:12px' }, 'Скільки вас буде?'),
-    chips({ name: 'people', cols: 4, options: [2, 3, 4, 5].map((n) => [n, String(n)]), on: (n) => draft.people === n, pick: (people) => change({ people }) })));
+    chips({ name: 'people', label: 'Скільки вас буде', cols: 4, options: [2, 3, 4, 5].map((n) => [n, String(n)]), on: (n) => draft.people === n, pick: (people) => change({ people }) })));
 
   const pause = toggle('Пауза, нічого не надсилати', () => me.state === 'paused', async (paused, input) => {
     input.disabled = true;
@@ -880,8 +880,8 @@ function buildFilters() {
         })),
 
       part('Сповіщення', h('p', { class: 'hint' }, '«Хороші» відсіюють далекі, дорогі й сумнівні. У пошуку завжди видно всі.'),
-        chips({ name: 'quality', cols: 3, options: [['all', 'Усі'], ['good', 'Хороші'], ['top', 'Найкращі']], on: (q) => draft.quality === q, pick: (quality) => change({ quality }) }),
-        chips({ name: 'schedule', cols: 2, options: [['instant', 'Одразу'], ['daily', 'Раз на день, о 19:00']], on: (s) => draft.schedule === s, pick: (schedule) => change({ schedule }) }),
+        chips({ name: 'quality', label: 'Які надсилати', cols: 3, options: [['all', 'Усі'], ['good', 'Хороші'], ['top', 'Найкращі']], on: (q) => draft.quality === q, pick: (quality) => change({ quality }) }),
+        chips({ name: 'schedule', label: 'Коли надсилати', cols: 2, options: [['instant', 'Одразу'], ['daily', 'Раз на день, о 19:00']], on: (s) => draft.schedule === s, pick: (schedule) => change({ schedule }) }),
         toggle('Тихо з 22 до 8', () => draft.quiet, (quiet) => change({ quiet })),
         when(() => me.ready, pause)))),
     h('div', { class: 'bar' }, h('div', {}, apply)));
