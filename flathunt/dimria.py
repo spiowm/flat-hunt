@@ -9,6 +9,7 @@ official API is not used: its free key allows a thousand requests a month, one
 per listing, and the page gives the same fields without a key.
 """
 import json
+import logging
 import re
 import time
 
@@ -29,6 +30,8 @@ CURRENCY_UAH = 3
 PER_PAGE = 20
 
 STREET_PREFIX = re.compile(r"^(вул|вулиця|просп|проспект|пров|провулок|пл|площа)\.?\s+", re.IGNORECASE)
+
+log = logging.getLogger(__name__)
 
 
 def _extract_state(html):
@@ -167,7 +170,14 @@ def collect(rooms, cfg, conn=None, deep=False):
     session = http.Session(impersonate="chrome", timeout=30)
     ads, page, total = {}, 1, 0
     while True:
-        items, count = fetch_page(session, rooms, page)
+        try:
+            items, count = fetch_page(session, rooms, page)
+        except Exception as exc:
+            # One failed page of eight must not cost the listings of the others
+            if not ads:
+                raise
+            log.warning("dimria stopped at page %d, rooms=%s: %s", page, rooms, exc)
+            return Found(list(ads.values()))
         # A page in trouble says that there are no listings at all
         total, before = max(total, count), len(ads)
         for item in items:

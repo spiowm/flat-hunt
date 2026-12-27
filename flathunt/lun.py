@@ -14,6 +14,7 @@ Listings live in the Next.js streaming payload (self.__next_f), not in
 plain HTML, so the page has to be reassembled before parsing.
 """
 import json
+import logging
 import re
 import time
 
@@ -39,6 +40,8 @@ ROOM_WORD = {"kitchen": "кухня", "bathroom": "санвузол", "living": 
              "corridor": "коридор", "balcony": "балкон", "plan": "план", "layout": "план",
              "house": "будинок", "stairout": "під'їзд", "yard": "двір", "view": "вид",
              "equipment": "техніка"}
+
+log = logging.getLogger(__name__)
 
 
 def photo_rooms(card):
@@ -257,7 +260,14 @@ def collect(rooms, cfg, conn=None, deep=False):
     session, ads, seen, total = _session(), [], set(), 0
     last = 60 if deep else cfg["sources"]["lun"]["fresh_pages"]
     for page in range(1, last + 1):
-        cards, count = fetch_page(session, page, ROOM_PATH[rooms])
+        try:
+            cards, count = fetch_page(session, page, ROOM_PATH[rooms])
+        except Exception as exc:
+            # One failed page of thirty must not cost the listings of the others
+            if not ads:
+                raise
+            log.warning("lun stopped at page %d, rooms=%s: %s", page, rooms, exc)
+            return Found(ads)
         total = max(total, count)
         fresh = {c["id"]: c for c in cards if c["id"] not in seen}
         seen.update(fresh)

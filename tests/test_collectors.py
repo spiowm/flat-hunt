@@ -192,3 +192,40 @@ def test_olx_fresh_pass_reads_one_page_of_a_long_list(cfg, monkeypatch):
     monkeypatch.setattr(olx, "fetch", site.fetch)
     assert len(olx.collect(1, cfg).ads) == olx.PAGE
     assert site.asked == [(0, None, None)]
+
+
+# --------------------------------------------------------------------------
+# All of them
+# --------------------------------------------------------------------------
+
+def olx_answers(monkeypatch, *pages):
+    pages = iter(pages)
+
+    def fetch(*_):
+        page = next(pages)
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+    monkeypatch.setattr(olx, "fetch", fetch)
+
+
+def test_a_failed_page_does_not_cost_the_ones_before_it(cfg, monkeypatch):
+    """The first crawl of a new database would have lost 950 flats for three hours."""
+    refused = RuntimeError("HTTP Error 403")
+    olx_answers(monkeypatch, {"data": [olx_ad(i) for i in range(50)], "metadata": {"visible_total_count": 60}}, refused)
+    serve(monkeypatch, lun, lun_page([lun_card(i) for i in range(24)], 30), refused)
+    lists = [olx.collect(1, cfg, deep=True), lun.collect(1, cfg, deep=True)]
+    serve(monkeypatch, dimria, ria_page(range(20), 30), refused)
+    lists.append(dimria.collect(1, cfg, deep=True))
+    assert [(len(found.ads), found.complete) for found in lists] == [(50, False), (24, False), (20, False)]
+
+
+def test_a_refused_list_is_an_error(cfg, monkeypatch):
+    refused = RuntimeError("HTTP Error 403")
+    olx_answers(monkeypatch, refused)
+    for source in (olx, lun, dimria):
+        if source is not olx:
+            serve(monkeypatch, source, refused)
+        with pytest.raises(RuntimeError):
+            source.collect(1, cfg, deep=True)

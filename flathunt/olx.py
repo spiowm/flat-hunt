@@ -5,6 +5,7 @@ it. One request brings fifty complete listings: the description, every
 parameter with a machine-readable key, all photos, and the date the seller's
 account was created, which is the cheapest fraud signal there is.
 """
+import logging
 import re
 import time
 
@@ -33,6 +34,8 @@ DEEPEST = 1000         # a larger offset answers 400
 HEATING = {"individual_gas": "індивідуальне газове", "individual_electro": "індивідуальне електричне",
            "centralized": "централізоване", "own_boiler-house": "власна котельня"}
 BLACKOUT = {"water_supply": "вода", "heating": "опалення", "internet": "інтернет", "elevator": "ліфт"}
+
+log = logging.getLogger(__name__)
 
 
 def fetch(rooms, offset, low=None, high=None):
@@ -154,40 +157,38 @@ def _plain(html):
     return re.sub(r"\s*\n\s*", "\n", text).strip()
 
 
-def _read(rooms, deep, delay, low=None, high=None):
-    """(listings by id, whether the whole list was read)
+def _read(ads, rooms, deep, delay, low=None, high=None):
+    """Put the listings into `ads` and tell whether the whole list was read.
 
     A list longer than the site lets anybody page through is read in two halves
     by price. Its tail would never be seen otherwise, and nothing in it would
     ever be noticed as removed: there are 950 one-room flats already.
     """
-    ads, offset, total = {}, 0, 0
+    here, offset, total = {}, 0, 0
     while True:
         page = fetch(rooms, offset, low, high)
-        batch = page["data"]
+        batch, meta = page["data"], page.get("metadata") or {}
         for raw in batch:
             city = ((raw.get("location") or {}).get("city") or {}).get("id")
             ad = normalize(raw)
             if city == LVIV["city_id"] and ad["rooms"] == rooms and raw.get("status") == "active":
-                ads[ad["id"]] = ad
-        meta = page.get("metadata") or {}
+                here[ad["id"]] = ads[ad["id"]] = ad
         total = max(total, meta.get("visible_total_count") or 0)
         if deep and offset == 0 and total > DEEPEST:
-            prices = sorted(ad["price"] for ad in ads.values() if ad["price"])
+            prices = sorted(ad["price"] for ad in here.values() if ad["price"])
             middle = prices[len(prices) // 2] if prices else None
             if middle not in (None, low, high):
-                parts = []
-                for band in ((low, middle), (middle, high)):
-                    time.sleep(delay)
-                    parts.append(_read(rooms, deep, delay, *band))
-                ads |= parts[0][0] | parts[1][0]
-                return ads, parts[0][1] and parts[1][1] and len(ads) >= total * 0.95
+                time.sleep(delay)
+                cheaper = _read(ads, rooms, deep, delay, low, middle)
+                time.sleep(delay)
+                dearer = _read(ads, rooms, deep, delay, middle, high)
+                return cheaper and dearer and len(ads) >= total * 0.95
         # A paid listing may take the place of an ordinary one. Such a page holds 49
         # of them, and the site itself continues from 49, not from 50
         offset += len((meta.get("source") or {}).get("organic") or ()) or PAGE
         if not deep or not batch or offset >= total or offset > DEEPEST:
             # Several listings may move between pages while they are being read
-            return ads, deep and offset >= total and len(ads) >= total * 0.95 > 0
+            return deep and offset >= total and len(here) >= total * 0.95 > 0
         time.sleep(delay)
 
 
@@ -198,5 +199,12 @@ def collect(rooms, cfg, conn=None, deep=False):
     exhausted search is padded with unrelated ones, so the filters are checked
     again here.
     """
-    ads, complete = _read(rooms, deep, cfg["collector"]["delay"])
+    ads, complete = {}, False
+    try:
+        complete = _read(ads, rooms, deep, cfg["collector"]["delay"])
+    except Exception as exc:
+        # One failed page of twenty must not cost the listings of the others
+        if not ads:
+            raise
+        log.warning("olx stopped after %d listings, rooms=%s: %s", len(ads), rooms, exc)
     return Found(list(ads.values()), complete=complete)
