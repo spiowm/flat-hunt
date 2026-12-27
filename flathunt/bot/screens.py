@@ -4,6 +4,7 @@ The onboarding steps and the settings are the same screens. The only
 difference is where "Далі" / "Готово" leads, and it travels in the button
 itself, so nothing is lost when the bot restarts in the middle.
 """
+import re
 from html import escape
 
 from aiogram.filters.callback_data import CallbackData
@@ -251,7 +252,7 @@ def walk(prefs, flow, count=None):
     rows = [buttons, [_button(_on(prefs.max_walk is None, "Без обмежень"),
                               Pick(step="walk", value="0", flow=flow))]]
     hint = f"Пішки до «{escape(prefs.place_name or '')}». 25 хв це приблизно 2 км."
-    return _frame(prefs, "walk", flow, "Скільки готові йти?", hint, count), rows + _footer("walk", flow)
+    return _frame(prefs, "walk", flow, "Скільки йти пішки?", hint, count), rows + _footer("walk", flow)
 
 
 def extras(prefs, flow, count=None):
@@ -302,7 +303,7 @@ def settings(prefs, state, count):
             [go("🔔 Сповіщення", "alerts"),
              go("▶️ Увімкнути" if state == "paused" else "⏸ Пауза", "resume" if state == "paused" else "pause")],
             [go("🎉 Житло знайдено", "found")],
-            [go(f"Показати {flats(count, prefs.rooms)}", "find")] if count else []]
+            [go("Показати " + re.sub("а$", "у", flats(count, prefs.rooms)), "find")] if count else []]
     if prefs.has_place:
         rows[1].append(go("🚶 Час", "walk"))
     return text, [r for r in rows if r]

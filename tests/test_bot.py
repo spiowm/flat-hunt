@@ -322,6 +322,14 @@ def test_no_room_for_strangers_when_the_limit_is_reached(env, conn, cfg):
     assert store.get_user(conn, 1002) is None
 
 
+@pytest.mark.parametrize("rooms,count,label", [
+    ([1], 1, "Показати 1 квартиру"), ([1], 111, "Показати 111 квартир"), ([1], 22, "Показати 22 квартири"),
+    ([0], 21, "Показати 21 кімнату"), ([0, 1], 21, "Показати 21 варіант")])
+def test_the_button_speaks_grammatically(rooms, count, label):
+    _, buttons = screens.settings(Prefs(rooms=rooms, price_max=9000), "active", count)
+    assert buttons[-1][0].text == label
+
+
 def test_admin_report_is_only_for_the_admin(env, conn, cfg):
     ready(conn)
     asyncio.run(person(env).send("/admin"))

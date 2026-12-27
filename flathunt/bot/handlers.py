@@ -265,7 +265,7 @@ async def _finish(query, conn, cfg, user, prefs):
     found = _count(conn, cfg, prefs)
     store.log_event(conn, user["chat_id"], "onboarded", found=found, **_shape(prefs))
     await _put(query, f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
-    text = (f"Уже є {cards.flats(found, prefs.rooms)}, ось найкращі. Про нові напишу, щойно з'являться."
+    text = (f"Уже є {cards.flats(found, prefs.rooms)}, дивись нижче. Про нові напишу, щойно з'являться."
             if found else
             "Зараз нічого не підходить. Напишу, щойно щось з'явиться. "
             "Щоб побачити більше, підніми бюджет або збільш відстань у «Фільтрах».")
