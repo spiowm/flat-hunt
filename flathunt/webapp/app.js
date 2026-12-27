@@ -1216,14 +1216,16 @@ const mapScreen = {
     this.map?.resize();
     if (!this.stale) return;
     this.stale = false;
-    const first = !this.map;
-    if (first) this.cover.replaceChildren(h('p', { class: 'muted' }, 'Завантажую мапу…'));
+    const run = this.run = Symbol('run');
+    this.cover.replaceChildren(h('p', { class: 'muted' }, 'Завантажую мапу…'));
     try {
-      const [page] = await Promise.all([api('/ads?all=1'), first && this.create()]);
+      const [page] = await Promise.all([api('/ads?all=1'), this.create()]);
+      if (run !== this.run) return;
       this.ads = page.items.map(remember);
-      this.draw(first);
+      this.draw();
       this.cover.hidden = true;
     } catch (error) {
+      if (run !== this.run) return;
       console.warn('map', error);
       this.stale = true;
       this.cover.hidden = false;
@@ -1233,8 +1235,13 @@ const mapScreen = {
     }
   },
 
-  async create() {
-    if (this.map) return;
+  /** One map, however many times the screen is opened while it loads. */
+  create() {
+    this.making ??= this.make().catch((error) => { this.making = null; throw error; });
+    return this.making;
+  },
+
+  async make() {
     const { lib, map } = await createMap(this.canvas, { center: [24.0297, 49.8397], zoom: 11.5 });
     this.map = map;
     this.lib = lib;
@@ -1294,7 +1301,7 @@ const mapScreen = {
     prices('chosen', ['==', ['get', 'id'], this.chosen ?? ''], 'chosen', bg);
   },
 
-  draw(first) {
+  draw() {
     this.pick([]);
     const data = this.data();
     this.map.getSource('ads')?.setData(data);
@@ -1314,7 +1321,7 @@ const mapScreen = {
       // The mark stands on a stem of 10 px, so that it does not cover the number of flats at the place
       this.home = new this.lib.Marker({ element: mark, anchor: 'bottom', offset: [0, -10] }).setLngLat([me.prefs.place_lon, me.prefs.place_lat]).addTo(this.map);
     }
-    if (first || this.seen !== me.prefs) {
+    if (this.seen !== me.prefs) {
       const spots = data.features.map((f) => f.geometry.coordinates);
       if (spots.length) {
         // One flat far outside the city must not shrink all the others into a single dot
