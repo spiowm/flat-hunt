@@ -188,7 +188,7 @@ function toast(text, action, run) {
   clearTimeout(toastTimer);
   box.replaceChildren(h('span', {}, text), action ? button(action, () => { box.hidden = true; run(); }, '') : '');
   box.hidden = false;
-  toastTimer = setTimeout(() => { box.hidden = true; }, action ? 6000 : 3000);
+  toastTimer = setTimeout(() => { box.hidden = true; }, Math.max(action ? 6000 : 3000, text.length * 70));
 }
 
 /** An action has not worked, and the page is as it was before it. */
@@ -832,7 +832,10 @@ function buildFilters() {
 
   const pause = toggle('Пауза, нічого не надсилати', () => me.state === 'paused', async (paused, input) => {
     input.disabled = true;
-    try { me.state = (await api('/state', { body: { state: paused ? 'paused' : 'active' } })).state; } catch (error) { fail(error); }
+    try {
+      me.state = (await api('/state', { body: { state: paused ? 'paused' : 'active' } })).state;
+      toast(paused ? 'Бот нічого не надсилатиме, доки не знімеш паузу.' : 'Сповіщення знову приходитимуть.');
+    } catch (error) { fail(error); }
     input.disabled = false;
     syncForm();
   });
@@ -923,8 +926,9 @@ async function saveFilters() {
   try {
     await api('/prefs', { body: sent });
     me.prefs = sent;
-    me.ready = true;
     if (me.state !== 'paused') me.state = 'active';
+    if (!me.ready) toast(`Фільтри збережено. ${promise()}`);
+    me.ready = true;
     haptic('success');
     lists.feed.stale = lists.saved.stale = lists.hidden.stale = mapScreen.stale = true;
     syncForm();
