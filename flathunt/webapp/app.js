@@ -133,15 +133,21 @@ class ApiError extends Error {
   constructor(status) { super(`HTTP ${status}`); this.status = status; }
 }
 
-async function api(path, { body, signal } = {}) {
-  const response = await fetch(`/api${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { Authorization: `tma ${tg?.initData ?? ''}`, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok) throw new ApiError(response.status);
-  return response.json();
+// Opening a listing may take the server 35 seconds: it asks the site, then the router
+const PATIENCE = 40_000;
+
+async function api(path, { body, stop = new AbortController() } = {}) {
+  const timer = setTimeout(() => stop.abort(), PATIENCE);
+  try {
+    const response = await fetch(`/api${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: `tma ${tg?.initData ?? ''}`, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: stop.signal,
+    });
+    if (!response.ok) throw new ApiError(response.status);
+    return await response.json();
+  } finally { clearTimeout(timer); }
 }
 
 function explain(error) {
@@ -885,6 +891,7 @@ function recount() {
   const el = $('#apply');
   clearTimeout(countTimer);
   countCall?.abort();
+  countCall = null;
   const lack = missing();
   el.disabled = Boolean(lack);
   if (lack) { el.textContent = lack; return; }
@@ -892,8 +899,8 @@ function recount() {
   countTimer = setTimeout(async () => {
     const call = countCall = new AbortController();
     let count = null;
-    try { ({ count } = await api('/count', { body: draft, signal: call.signal })); } catch { /* the button works without a number */ }
-    if (call.signal.aborted) return;
+    try { ({ count } = await api('/count', { body: draft, stop: call })); } catch { /* the button works without a number */ }
+    if (call !== countCall) return;
     el.textContent = count == null ? 'Показати оголошення' : count ? `Показати ${flatsShown(count, draft.rooms)}` : 'Зберегти, поки збігів немає';
   }, 300);
 }
@@ -1249,7 +1256,8 @@ const mapScreen = {
     const run = this.run = Symbol('run');
     this.cover.replaceChildren(h('p', { class: 'muted' }, 'Завантажую мапу…'));
     try {
-      const [page] = await Promise.all([api('/ads?all=1'), this.create()]);
+      const late = new Promise((_, reject) => { setTimeout(reject, PATIENCE, new Error('timeout')); });
+      const [page] = await Promise.race([Promise.all([api('/ads?all=1'), this.create()]), late]);
       if (run !== this.run) return;
       this.ads = page.items.map(remember);
       this.draw();
