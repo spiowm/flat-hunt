@@ -602,3 +602,19 @@ def test_lun_photo_categories_are_translated():
 def test_an_adjoining_bathroom_is_not_a_walk_through_room(text, expected):
     """Every second flat marked as walk-through was marked for its bathroom."""
     assert layout.status(base_ad(rooms=2, description=text)) == expected
+
+
+@pytest.mark.parametrize("who,text,welcome", [
+    ("couple", "Здається для однієї особи або пари, без тварин", True),
+    ("couple", "Тільки для однієї особи, без тварин", False),
+    ("family", "Підійде для пари або сімʼї з дітьми", True),
+    ("family", "Для пари або однієї людини", False),
+    ("solo", "Для сімейної пари або однієї людини", True),
+    ("solo", "Тільки сім'ям", False),
+    ("friends", "Для пари, двох студентів або подруг", True),
+    ("friends", "Чудово для сімейної пари", False),
+])
+def test_those_named_in_the_same_sentence_are_not_refused(cfg, who, text, welcome):
+    prefs = Prefs(rooms=[1], price_max=15000)
+    prefs.set_household(who)
+    assert (match._wrong_tenant(match.text_of(base_ad(description=text)), prefs) is None) == welcome

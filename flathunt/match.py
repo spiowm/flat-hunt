@@ -9,6 +9,8 @@ Three separate questions, in this order:
 Nothing here is written back to the listing: the same flat is five minutes
 from one person's university and an hour from another's office.
 """
+import re
+
 from . import geo, layout, risk
 from .prefs import COUPLE, FAMILY, FRIENDS, SOLO
 
@@ -31,11 +33,21 @@ COUPLE_OR_SOLO = ("пару 1-особу", "пару або 1 особу", "па
                   "розглядають пару", "тільки пара", "лише пара",
                   "пара без дітей", "для пари")
 
+# "Для однієї особи або пари" is not a refusal to a couple. The same sentence
+# is searched, since "пара" elsewhere may be about anything
+INVITED = {
+    SOLO: re.compile(r"\b(?:одн\w+|1) (?:особ|людин|дівчин|хлоп)|1-2 ос|студент"),
+    COUPLE: re.compile(r"\bпар(?:а|и|у|і|ою|ам)?\b|подружж|для двох|1-2 ос"),
+    FAMILY: re.compile(r"\bсім'?(?:я|ї|ю|єю|ям|ей)\b|родин|дітьми|дитин|дітк"),
+    FRIENDS: re.compile(r"студент|(?:дво|трьо|2|3)\w*[ -]?(?:дівчат|хлопц|людей|осіб)|друз|подруг"),
+}
+NEARBY = 60
+
 EXACT = ("вул+буд", "модель+буд")
 
 
 def text_of(ad):
-    return f"{ad.get('title') or ''} {ad.get('description') or ''}".lower().replace("’", "'")
+    return re.sub("[’ʼ`]", "'", f"{ad.get('title') or ''} {ad.get('description') or ''}".lower())
 
 
 def _any(text, words):
@@ -73,12 +85,16 @@ def unfit(ad, cfg):
 def _wrong_tenant(text, prefs):
     """The landlord wants somebody else. Such a listing only wastes a phone call."""
     who = prefs.household
-    if who != SOLO and _any(text, SOLO_ONLY + WOMEN_ONLY):
-        return "single occupant only"
-    if who in (SOLO, FRIENDS) and _any(text, FAMILY_ONLY):
-        return "families only"
-    if who in (FRIENDS, FAMILY) and _any(text, COUPLE_OR_SOLO):
-        return "couple or single person only"
+    for unwanted, phrases, reason in (
+            ((COUPLE, FAMILY, FRIENDS), SOLO_ONLY + WOMEN_ONLY, "single occupant only"),
+            ((SOLO, FRIENDS), FAMILY_ONLY, "families only"),
+            ((FRIENDS, FAMILY), COUPLE_OR_SOLO, "couple or single person only")):
+        if who not in unwanted:
+            continue
+        for phrase in phrases:
+            at = text.find(phrase)
+            if at >= 0 and not INVITED[who].search(text[max(0, at - NEARBY):at + len(phrase) + NEARBY]):
+                return reason
     return None
 
 
