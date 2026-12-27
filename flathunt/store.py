@@ -269,7 +269,7 @@ def split_address(street):
     return (words[-1] if words else None), house or None
 
 
-def _norm_url(url):
+def norm_url(url):
     """The same listing from different sources has the same link."""
     if not url:
         return None

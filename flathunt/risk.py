@@ -98,7 +98,7 @@ def corpus_flags(conn):
     look.
     """
     rows = conn.execute(
-        """SELECT user_id, count(*) n, min(user_created) created
+        """SELECT user_id, sum(id LIKE 'olx:%') n, min(user_created) created   -- copies are not counted
            FROM ads WHERE user_id IS NOT NULL AND unfit IS NULL AND user_created IS NOT NULL
            GROUP BY user_id HAVING n > 1"""
     ).fetchall()
@@ -113,7 +113,7 @@ def corpus_flags(conn):
             (row["user_id"],),
         ).fetchall():
             fresh = age < VERY_YOUNG_ACCOUNT_DAYS or ad["risk_level"] == "high"
-            mark(conn, ad, f"{row['n']} оголошення з нового акаунту", "high" if fresh else "medium")
+            mark(conn, ad, f"новий акаунт, оголошень: {row['n']}", "high" if fresh else "medium")
             marked += 1
     conn.commit()
     return marked

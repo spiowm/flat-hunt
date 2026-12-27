@@ -77,7 +77,7 @@ def sweep(conn):
 
     by_url, by_numbers = {}, {}
     for row in rows:
-        url, numbers = store._norm_url(row["url"]), _fingerprint(row)
+        url, numbers = store.norm_url(row["url"]), _fingerprint(row)
         if url:
             groups.join(row["id"], by_url.setdefault(url, row["id"]))
         if numbers:

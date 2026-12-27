@@ -57,6 +57,15 @@ def test_low_price_alone_is_a_find_and_not_a_warning():
     assert risk.level(["акаунту лише 5 дн."]) == "high"
 
 
+def test_copy_on_lun_does_not_escape_the_account_check(conn, cfg):
+    """The original was hidden for its new account, and the copy was shown."""
+    today = datetime.now(UTC).isoformat()
+    put(conn, id="olx:1", url="https://www.olx.ua/d/uk/obyavlenie/x-ID1.html", user_id="7", user_created=today)
+    put(conn, id="lun:1", source="olx.ua", url="https://www.olx.ua/d/uk/obyavlenie/x-ID1.html?utm=lun")
+    pipeline.judge(conn, cfg)
+    assert store.live_ads(conn) == []
+
+
 def test_unreal_price_does_not_top_the_list(cfg):
     """4500 for two rooms on Svobody avenue was the price of New Year's Eve."""
     bargain = base_ad(price=4500, area=45, photos=5)

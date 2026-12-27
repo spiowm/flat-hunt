@@ -112,6 +112,23 @@ def name_districts(conn):
     conn.commit()
 
 
+def share_accounts(conn):
+    """Tell LUN copies of OLX listings who posted them.
+
+    LUN does not give the seller's account, so a copy of a listing hidden for
+    its two-day-old account was shown as an ordinary flat: 126 copies walked
+    around the main fraud check this way.
+    """
+    known = {store.norm_url(r["url"]): r for r in conn.execute(
+        "SELECT url, user_id, user_created FROM ads WHERE id LIKE 'olx:%' AND user_created IS NOT NULL")}
+    for row in conn.execute("SELECT id, url FROM ads WHERE source = 'olx.ua' AND user_created IS NULL").fetchall():
+        original = known.get(store.norm_url(row["url"]))
+        if original:
+            conn.execute("UPDATE ads SET user_id = ?, user_created = ? WHERE id = ?",
+                         (original["user_id"], original["user_created"], row["id"]))
+    conn.commit()
+
+
 def judge(conn, cfg):
     """Recompute everything derived: unfit, layout, risk, duplicates, market signals.
 
@@ -121,6 +138,7 @@ def judge(conn, cfg):
     """
     store.refresh_market_signals(conn)
     name_districts(conn)
+    share_accounts(conn)
     rows = [dict(r) for r in conn.execute(
         "SELECT * FROM ads WHERE ifnull(misses, 0) < ?", (store.MISS_LIMIT,))]
     per_m2 = market.median_per_m2(rows)
