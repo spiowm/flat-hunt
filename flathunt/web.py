@@ -196,7 +196,6 @@ async def me(request):
     rent = _prices(request.app).rent
     return web.json_response({
         "prefs": json.loads(prefs.dumps()), "ready": prefs.ready, "state": user["state"],
-        "count": len(_shown(request, prefs)),
         "saved": len(store.favourites(conn, user["chat_id"])),
         "districts": DISTRICTS,
         "places": [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in screens.PLACES.values()],

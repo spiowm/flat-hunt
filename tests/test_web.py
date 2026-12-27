@@ -285,7 +285,7 @@ def test_body_too_large_and_unknown_path_are_told_in_json(ask, conn, cfg):
 
 def test_failure_is_logged_and_told_in_json(ask, monkeypatch, caplog):
     monkeypatch.setattr(delivery, "matches", lambda *_: {}["bug"])
-    assert ask(("GET", "/api/me"))[0] == (500, {"error": "server"})
+    assert ask(("GET", "/api/ads"))[0] == (500, {"error": "server"})
     assert "KeyError" in caplog.text, "a mistake of ours must not pass for a bad request"
 
 
