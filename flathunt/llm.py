@@ -12,6 +12,7 @@ nothing, and the rest of the pipeline works as before.
 """
 import json
 import logging
+import re
 
 import requests
 
@@ -81,12 +82,35 @@ def analyse(cfg, title, description, is_business=None):
             log.warning("gemini answered %s: %s", r.status_code, r.text[:200])
             return None
         payload = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        data = json.loads(payload)
+        data = _sane(json.loads(payload))
         _grounded(data, f"{title} {description}", is_business)
         return data
     except Exception as exc:
         log.warning("gemini failed: %s", type(exc).__name__)
         return None
+
+
+# Months above this are a sum of money that got into the wrong field
+MAX_MONTHS = {"deposit_months": 6, "min_term_months": 36}
+# The description is written by a stranger, who can also ask the model to pass something on
+CONTACT = re.compile(r"https?:|www\.|t\.me|@|\b(?:38)?\(?0[3-9]\d[\s)-]*\d\d|\d{4}[ -]?\d{4}[ -]?\d{4}")
+
+
+def _sane(data):
+    """Only the fields and the values of the schema, whatever the text talked the model into."""
+    clean = {}
+    for field, rule in SCHEMA["properties"].items():
+        value = data.get(field)
+        if rule["type"] == "integer":
+            whole = isinstance(value, int) and not isinstance(value, bool)
+            clean[field] = value if whole and 0 <= value <= MAX_MONTHS[field] else 0
+        elif "enum" in rule:
+            clean[field] = value if value in rule["enum"] else "невідомо"
+        else:
+            clean[field] = " ".join(value.split())[:120] if isinstance(value, str) else ""
+    if CONTACT.search(clean["red_flags"]):
+        clean["red_flags"] = ""
+    return clean
 
 
 # Evidence in the text for every claim. The model tends to fill in
