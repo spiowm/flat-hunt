@@ -424,12 +424,19 @@ def district_point(conn, district, cfg):
     """District centre as a rough point when no street was found.
 
     Better to show "about two kilometres, Halytskyi district" than an empty
-    spot: the person at least knows which direction to look.
+    spot: the person at least knows which direction to look. The centre is where
+    the flats are: that of Shevchenkivskyi on the map is a forest four
+    kilometres from them.
     """
     if not district:
         return None
-    found = _search(conn, f"{district} район, {CITY}", cfg)
-    return found and found[:2]
+    flats = conn.execute("SELECT lat, lon FROM ads WHERE district = ? AND street_conf = 'вул+буд' AND lat IS NOT NULL",
+                         (district,)).fetchall()
+    point = _middle([tuple(r) for r in flats], 20)
+    if point is None:
+        found = _search(conn, f"{district} район, {CITY}", cfg)
+        point = found and found[:2]
+    return point
 
 
 def _misplaced(conn, query, point, ad, cfg):

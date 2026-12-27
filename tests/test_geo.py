@@ -186,6 +186,18 @@ def test_a_street_without_a_number_is_where_its_flats_are(conn, cfg, nominatim):
     assert (ad["lat"], ad["lon"], ad["street_conf"]) == (49.848, 24.004, "вул") and not asked
 
 
+def test_the_centre_of_a_district_is_where_its_flats_are(conn, cfg, nominatim):
+    known, _ = nominatim
+    known["Шевченківський район, Львів"] = [hit(49.8854, 23.9835, "Шевченківський район")]
+    ad = base_ad(title="Здам квартиру", district="Шевченківський")
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["street"], ad["street_conf"]) == (49.8854, None, "район"), "nothing is known yet"
+    for i in range(21):
+        put(conn, id=f"lun:{i}", district="Шевченківський", street_conf="вул+буд", lat=49.860 + i / 1000, lon=24.02)
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["lon"], ad["street_conf"]) == (49.87, 24.02, "район")
+
+
 @pytest.mark.parametrize("payload", [{"error": "busy"}, ValueError("not json"), [{"lat": "x", "lon": "y"}], None])
 def test_a_broken_answer_is_not_a_missing_street(conn, cfg, monkeypatch, payload):
     monkeypatch.setattr(geo.requests, "get", lambda *a, **k: Answer(payload))
