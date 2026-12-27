@@ -87,8 +87,8 @@ def _on(flag, text):
 def rooms_line(prefs):
     sizes = ", ".join("4+" if r == 4 else str(r) for r in sorted(prefs.rooms) if r != ROOM)
     if ROOM not in prefs.rooms:
-        return f"🚪 Кімнат: <b>{sizes or 'не обрано'}</b>"
-    return f"🚪 Житло: <b>кімната{f' або квартира, кімнат: {sizes}' if sizes else ''}</b>"
+        return f"Кімнат: <b>{sizes or 'не обрано'}</b>"
+    return f"Житло: <b>кімната{f' або квартира, кімнат: {sizes}' if sizes else ''}</b>"
 
 
 def budget_words(prefs):
@@ -111,24 +111,24 @@ def place_words(prefs):
     return f"{prefs.place_name}{limit}"
 
 
-EXTRAS = (("pets", "🐾 Є тварина"), ("no_fee", "💸 Без комісії"),
-          ("owner_only", "👤 Лише від власника"), ("power", "🔋 Є резервне живлення"),
-          ("separate", "🚪 Роздільні кімнати"))
+EXTRAS = (("pets", "Є тварина"), ("no_fee", "Без комісії"),
+          ("owner_only", "Лише від власника"), ("power", "Є резервне живлення"),
+          ("separate", "Роздільні кімнати"))
 
 
 def extras_words(prefs):
-    chosen = [label.split(" ", 1)[1].lower() for key, label in EXTRAS if getattr(prefs, key)]
+    chosen = [label.lower() for key, label in EXTRAS if getattr(prefs, key)]
     return ", ".join(chosen) or "немає"
 
 
 def summary(prefs):
     return "\n".join((
-        f"👥 Хто житиме: <b>{escape(who_words(prefs))}</b>",
+        f"Хто житиме: <b>{escape(who_words(prefs))}</b>",
         rooms_line(prefs),
-        f"💰 Бюджет: <b>{budget_words(prefs)}</b>",
-        f"📍 Де: <b>{escape(place_words(prefs))}</b>",
-        f"🗺 Райони: <b>{escape(', '.join(prefs.districts) or 'усі')}</b>",
-        f"✔️ Умови: <b>{escape(extras_words(prefs))}</b>",
+        f"Бюджет: <b>{budget_words(prefs)}</b>",
+        f"Де: <b>{escape(place_words(prefs))}</b>",
+        f"Райони: <b>{escape(', '.join(prefs.districts) or 'усі')}</b>",
+        f"Умови: <b>{escape(extras_words(prefs))}</b>",
     ))
 
 
@@ -168,8 +168,8 @@ def _footer(step, flow, ready=True):
 
 
 def who(prefs, flow, count=None):
-    kinds = ((SOLO, "👤 Я сам / сама"), (COUPLE, "👫 Пара"),
-             (FAMILY, "👨‍👩‍👧 Сім'я з дітьми"), (FRIENDS, "👥 Друзі"))
+    kinds = ((SOLO, "Я сам / сама"), (COUPLE, "Пара"),
+             (FAMILY, "Сім'я з дітьми"), (FRIENDS, "Друзі"))
     buttons = [_button(_on(prefs.household == k, label), Pick(step="who", value=k, flow=flow))
                for k, label in kinds]
     rows = _rows(buttons, 2)
@@ -279,9 +279,9 @@ def alerts(prefs, flow, count=None):
         [pick("all", "Усі", prefs.quality == "all"),
          pick("good", "Хороші", prefs.quality == "good"),
          pick("top", "Найкращі", prefs.quality == "top")],
-        [pick(INSTANT, "⚡ Одразу", prefs.schedule == INSTANT),
-         pick(DAILY, "🗓 Раз на день", prefs.schedule == DAILY)],
-        [pick("quiet", "🌙 Тихо з 22 до 8", prefs.quiet)],
+        [pick(INSTANT, "Одразу", prefs.schedule == INSTANT),
+         pick(DAILY, "Раз на день", prefs.schedule == DAILY)],
+        [pick("quiet", "Тихо з 22 до 8", prefs.quiet)],
     ]
     text = ("<b>Сповіщення про нові оголошення</b>\n"
             "«Хороші» відсіюють далекі, дорогі й сумнівні варіанти з тих, що підходять під фільтри. "
@@ -292,20 +292,20 @@ def alerts(prefs, flow, count=None):
 def settings(prefs, state, count):
     text = f"<b>Твої фільтри</b>\n\n{summary(prefs)}\n\nЗараз підходить: <b>{flats(count, prefs.rooms)}</b>"
     if state == "paused":
-        text += "\n\n⏸ Сповіщення на паузі."
+        text += "\n\nСповіщення на паузі."
 
     def go(label, to):
         return _button(label, Go(to=to))
 
-    rows = [[go("👥 Хто житиме", "who"), go("🚪 Кімнати", "rooms")],
-            [go("💰 Бюджет", "budget"), go("📍 Місце", "place")],
-            [go("🗺 Райони", "districts"), go("✔️ Умови", "extras")],
-            [go("🔔 Сповіщення", "alerts"),
-             go("▶️ Увімкнути" if state == "paused" else "⏸ Пауза", "resume" if state == "paused" else "pause")],
-            [go("🎉 Житло знайдено", "found")],
+    rows = [[go("Хто житиме", "who"), go("Кімнати", "rooms")],
+            [go("Бюджет", "budget"), go("Місце", "place")],
+            [go("Райони", "districts"), go("Умови", "extras")],
+            [go("Сповіщення", "alerts"),
+             go("Увімкнути" if state == "paused" else "Пауза", "resume" if state == "paused" else "pause")],
+            [go("Житло знайдено", "found")],
             [go("Показати " + re.sub("а$", "у", flats(count, prefs.rooms)), "find")] if count else []]
     if prefs.has_place:
-        rows[1].append(go("🚶 Час", "walk"))
+        rows[1].append(go("Час пішки", "walk"))
     return text, [r for r in rows if r]
 
 
@@ -321,21 +321,21 @@ def ad_buttons(ad, prefs, liked=False, what="-", pos=-1, total=0):
     def act(label, do):
         return _button(label, Act(do=do, ad=ad["id"], what=what, pos=pos))
 
-    rows = [[act("💔 Прибрати" if liked else "❤️ Зберегти", "unlike" if liked else "like"),
-             act("🙈 Не підходить", "hide")]]
-    links = [InlineKeyboardButton(text="🔗 Оголошення", url=ad["url"])] if ad.get("url") else []
+    rows = [[act("Прибрати" if liked else "❤️ Зберегти", "unlike" if liked else "like"),
+             act("Не підходить", "hide")]]
+    links = [InlineKeyboardButton(text="Оголошення", url=ad["url"])] if ad.get("url") else []
     route = route_link(ad, prefs)
     if route and ad.get("street_conf") != "район":
         links.append(InlineKeyboardButton(
-            text="🗺 Маршрут" if prefs.has_place else "🗺 На мапі", url=route if prefs.has_place else map_link(ad)))
+            text="Маршрут" if prefs.has_place else "На мапі", url=route if prefs.has_place else map_link(ad)))
     if links:
         rows.append(links)
-    more = [act("⚠️ Щось не так", "report")]
-    details = open_app("📄 Детальніше", f"#ad={ad['id']}")
+    more = [act("Щось не так", "report")]
+    details = open_app("Детальніше", f"#ad={ad['id']}")
     if details:
         more.insert(0, details)
     elif (ad.get("photos") or 0) > 1 and ad.get("photo_urls"):
-        more.insert(0, act(f"📷 Усі фото ({min(ad['photos'], 10)})", "photos"))
+        more.insert(0, act(f"Усі фото ({min(ad['photos'], 10)})", "photos"))
     rows.append(more)
     if total > 1:
         rows.append([_button("◀", Nav(what=what, pos=(pos - 1) % total)),
@@ -348,13 +348,13 @@ def report_buttons(ad_id, what, pos):
     def act(label, do):
         return _button(label, Act(do=do, ad=ad_id, what=what, pos=pos))
     return InlineKeyboardMarkup(inline_keyboard=[
-        [act("🔒 Уже здано", "rented"), act("🚩 Схоже на шахраїв", "scam")],
+        [act("Уже здано", "rented"), act("Схоже на шахраїв", "scam")],
         [act("← Назад", "back")]])
 
 
 def hidden_buttons(ad_id):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [_button("↩️ Повернути", Act(do="unhide", ad=ad_id))]])
+        [_button("Повернути", Act(do="unhide", ad=ad_id))]])
 
 
 def markup(rows):
@@ -362,13 +362,13 @@ def markup(rows):
 
 
 WELCOME = (
-    "Привіт! Я шукаю оренду квартир у Львові: переглядаю OLX, ЛУН, DIM.RIA і Real Estate Lviv та надсилаю лише те, що тобі підходить.\n\n"
-    "• одна квартира приходить один раз, навіть якщо її виклали п'ять агенцій\n"
-    "• шукаю й окремі кімнати, якщо ціла квартира не потрібна\n"
-    "• показую повну вартість: з комуналкою й комісією\n"
-    "• рахую дорогу до твоєї роботи чи навчання\n"
-    "• попереджаю про ознаки шахрайства\n\n"
-    "Шість коротких питань, і почнемо.")
+    "🏠 <b>Допоможу знайти житло у Львові</b>\n\n"
+    "Переглядаю OLX, ЛУН і DIM.RIA та пишу, лише коли з'являється квартира чи кімната під твої умови.\n\n"
+    "<blockquote><b>Без повторів.</b> Одне житло приходить один раз, навіть якщо його виклали п'ять агенцій.\n\n"
+    "<b>Повна ціна.</b> Одразу з комуналкою й комісією.\n\n"
+    "<b>Дорога.</b> Скільки йти до роботи чи навчання.\n\n"
+    "<b>Обережність.</b> Попереджаю про ознаки шахрайства.</blockquote>\n\n"
+    "Розкажи, що шукаєш. Це займе хвилину.")
 
 HELP_TEXT = (
     "<b>Як це працює</b>\n"
@@ -380,7 +380,7 @@ HELP_TEXT = (
     "«~18 хв» це оцінка: в оголошенні немає точної адреси.\n\n"
     "<b>Щоб не втратити гроші</b>\n"
     "Не переказуй завдаток до огляду. Попроси показати документ на квартиру й паспорт власника. "
-    "Якщо щось насторожує, натисни «⚠️ Щось не так» під карткою.\n\n"
+    "Якщо щось насторожує, натисни «Щось не так» під карткою.\n\n"
     "<b>Твої дані</b>\n"
     "Зберігаю ім'я в Telegram, фільтри, обране й те, які кнопки натиснуто, щоб покращувати бота. "
     "/delete видаляє все одразу.")

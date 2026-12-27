@@ -189,7 +189,7 @@ async def start(message, conn, cfg, user, prefs):
     if prefs.ready and user["state"] != "new":
         await message.answer("Знову вітаю! Фільтри збережено.", reply_markup=screens.main_menu())
         return await _show(message, "settings", EDITING, conn, cfg, user, prefs)
-    button = screens.open_app("⚙️ Налаштувати пошук", "#filters")
+    button = screens.open_app("Налаштувати пошук", "#filters")
     if button:
         # The web app asks everything on one screen; the questions in the chat
         # stay for those whose Telegram cannot open it
@@ -451,7 +451,7 @@ async def typed(message, conn, cfg, user, prefs):
             return await _no_lookup(message, flow, conn, cfg, user["chat_id"])
     else:
         store.log_event(conn, user["chat_id"], "unknown_text")
-        return await message.answer("Користуйся кнопками внизу 👇", reply_markup=screens.main_menu())
+        return await message.answer("Користуйся кнопками внизу", reply_markup=screens.main_menu())
 
     # An address is looked up for seconds, and a button pressed meanwhile counts too
     user = store.get_user(conn, user["chat_id"])
@@ -492,7 +492,7 @@ async def _no_lookup(message, flow, conn, cfg, chat_id):
 @router.message(F.voice | F.video_note | F.sticker | F.photo | F.video | F.document | F.audio | F.contact)
 async def not_text(message, conn, user):
     store.log_event(conn, user["chat_id"], "unknown_message", kind=message.content_type)
-    await message.answer("Розумію лише текст, геопозицію й кнопки 👇", reply_markup=screens.main_menu())
+    await message.answer("Розумію лише текст, геопозицію й кнопки внизу", reply_markup=screens.main_menu())
 
 
 # --------------------------------------------------------------------------
@@ -631,7 +631,7 @@ async def act(query, callback_data, conn, cfg, user, prefs):
                 if first:
                     await _page(query.message, data.what, data.pos, conn, cfg, user, prefs)
             return
-        text = f"🙈 Сховано: {cards.escape(ad['street'] or ad['title'] or cards.kind(ad))}, {cards.money(ad['price'])}"
+        text = f"Сховано: {cards.escape(ad['street'] or ad['title'] or cards.kind(ad))}, {cards.money(ad['price'])}"
         edit = query.message.edit_caption if query.message.photo else query.message.edit_text
         with suppress(TelegramBadRequest):          # tapped twice, or the card is gone
             await edit(**{"caption" if query.message.photo else "text": text},

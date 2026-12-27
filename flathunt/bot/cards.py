@@ -193,7 +193,7 @@ def card(ad, prefs, prices=None, note=None):
     lines = [f"<b>{note}</b>"] if note else []
     lines += [f"🏠 <b>{escape(head)}</b> · {escape(str(where))}", ""]
 
-    lines.append(f"💰 <b>{money(ad['price'])}</b>")
+    lines.append(f"<b>{money(ad['price'])}</b>")
     payers = payers_of(ad, prefs)
     if ad.get("cost") and (payers > 1 or round(ad["cost"]) > ad["price"]):
         # One honest number: utilities and the fee spread over the first year
@@ -209,11 +209,11 @@ def card(ad, prefs, prices=None, note=None):
     if ad.get("renovation"):
         facts.append(str(ad["renovation"]).lower())
     if facts:
-        lines.append("📐 " + escape(" · ".join(facts)))
+        lines.append(escape(" · ".join(facts)))
     distance = place_line(ad, prefs)
     if distance:
         lines.append(distance)
-    lines.append("🏢 Агенція" if ad.get("is_business") else "👤 Власник")
+    lines.append("Агенція" if ad.get("is_business") else "Власник")
 
     pro, con = reasons(ad, prefs, prices)
     if pro:
