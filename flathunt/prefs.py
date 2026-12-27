@@ -9,6 +9,10 @@ from dataclasses import asdict, dataclass, field, fields
 SOLO, COUPLE, FAMILY, FRIENDS = "solo", "couple", "family", "friends"
 HOUSEHOLDS = (SOLO, COUPLE, FAMILY, FRIENDS)
 
+# A room in somebody's flat is one more size to choose, so the medians, the
+# search for removed listings and the filters need nothing special. The price is
+# that this zero is an answer: check `is None`, never `if rooms`
+ROOM = 0
 ROOMS = (1, 2, 3, 4)          # 4 means "four or more"
 
 # How picky the notifications are. The number is the lowest score that is sent.
