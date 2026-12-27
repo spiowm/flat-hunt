@@ -79,6 +79,8 @@ def _enter(request):
 async def finish(request, handler):
     """What every answer has in common, whoever made it."""
     response = await handler(request)
+    # The browser must not guess that a file is something else than it says
+    response.headers["X-Content-Type-Options"] = "nosniff"
     # The flats of a wide filter are a megabyte for the map, and a tenth of that compressed.
     # Files are left alone: aiohttp adds stray bytes to a compressed 304, which break the
     # connection. It takes a ready `app.js.gz` instead, and the Dockerfile makes one

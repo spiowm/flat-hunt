@@ -232,6 +232,7 @@ def test_long_answers_are_compressed_and_a_repeated_visit_stays_empty(conn, cfg)
                 assert r.headers.get("Content-Encoding") == encoding
                 assert json.loads(gzip.decompress(body) if encoding else body)["total"] == 5
             page = await client.get("/static/app.js", headers={"Accept-Encoding": "gzip"})
+            assert page.headers["X-Content-Type-Options"] == "nosniff"
             seen = {"Accept-Encoding": "gzip", "If-None-Match": page.headers["ETag"]}
             for _ in range(2):           # stray bytes of the first answer would spoil the second
                 again = await client.get("/static/app.js", headers=seen)
