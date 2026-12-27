@@ -131,12 +131,11 @@ def reject(ad, prefs, walk=None):
 def fee(ad):
     """The agency fee spread over the first year, per month."""
     price, commission = ad["price"], ad["commission"]
-    if commission == "повна":
+    # An agency that does not mention its fee takes a month's rent: of those that
+    # do mention it 582 take a month, 11 half a month and 43 nothing
+    if commission == "повна" or (commission is None and ad["is_business"]):
         return price / 12
-    if commission == "половина" or (commission is None and ad["is_business"]):
-        # An agency that does not mention its fee: half a month is the usual one
-        return price / 24
-    return 0
+    return price / 24 if commission == "половина" else 0
 
 
 def real_cost(ad, cfg, payers=1):
