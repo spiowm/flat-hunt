@@ -14,6 +14,7 @@ import re
 import statistics
 import threading
 import time
+from urllib.parse import unquote
 
 import requests
 
@@ -542,6 +543,10 @@ ALIASES = {
     ("франка", "лну", "універ франка", "франка універ", "університет франка"): ("ЛНУ ім. Франка", 49.8403, 24.0222),
     ("центр", "центр міста", "площа ринок", "ринок"): ("Площа Ринок", 49.8419, 24.0324),
 }
+# "49.84, 24.03" and every link to a map: "@49.84,24.03,17z", "mlat=49.84&mlon=24.03".
+# In a link of Google "!3d…!4d…" is the place itself, the rest is the middle of the screen
+POINT_RES = (re.compile(r"!3d(\d\d\.\d+)!4d(\d\d\.\d+)"), re.compile(r"\b(49\.\d+)\D{1,6}(2[34]\.\d+)"))
+LINK_RE = re.compile(r"https?:|goo\.gl|www\.", re.IGNORECASE)
 HOUSE_IN_QUERY = re.compile(r"\b(\d{1,3})\s*-?\s*([а-яіїєґa-z]?)\b", re.IGNORECASE)
 
 
@@ -588,6 +593,11 @@ def _nominatim(query, cfg):
 
 def find_place(text, cfg):
     """(name, lat, lon) for an address or a landmark typed by a person, or None."""
+    if point := next(filter(None, (p.search(unquote(text)) for p in POINT_RES)), None):
+        lat, lon = map(float, point.groups())
+        return ("моя точка", lat, lon) if in_lviv(lat, lon) else None
+    if LINK_RE.search(text):
+        return None               # a short link says nothing, and a geocoder would find something for it
     query = _expand(" ".join(text.split()))[:120]
     for names, place in ALIASES.items():
         if query.lower().strip(" .,!") in names:

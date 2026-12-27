@@ -208,6 +208,28 @@ def test_a_broken_answer_is_not_a_missing_street(conn, cfg, monkeypatch, payload
     assert conn.execute("SELECT count(*) FROM geocache").fetchone()[0] == 0
 
 
+# --------------------------------------------------------------------------
+# A place typed by a person
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,point", [
+    ("49.84, 24.03", (49.84, 24.03)),
+    ("49.8355 24.0149", (49.8355, 24.0149)),
+    ("https://maps.google.com/?q=49.8355%2C24.0149", (49.8355, 24.0149)),
+    ("https://www.google.com/maps/place/X/@49.8300,24.0100,17z/data=!3m1!8m2!3d49.8361!4d24.0150", (49.8361, 24.0150)),
+    ("https://www.openstreetmap.org/?mlat=49.83&mlon=24.01#map=17/49.8/24.0", (49.83, 24.01)),
+])
+def test_coordinates_and_map_links(cfg, monkeypatch, text, point):
+    monkeypatch.setattr(geo.requests, "get", lambda *a, **k: pytest.fail("nobody is asked about a ready point"))
+    assert geo.find_place(text, cfg) == ("моя точка", *point)
+
+
+@pytest.mark.parametrize("text", ["https://maps.app.goo.gl/AbC123", "49.99, 24.03", "ЛН", ""])
+def test_nothing_to_look_for(cfg, monkeypatch, text):
+    monkeypatch.setattr(geo.requests, "get", lambda *a, **k: pytest.fail("a link is not an address"))
+    assert geo.find_place(text, cfg) is None
+
+
 def test_a_person_does_not_stand_behind_the_collector(cfg, monkeypatch):
     """One queue for all servers made a person wait for the turn of the collector."""
     cfg["geo"]["min_interval"] = 0.3
