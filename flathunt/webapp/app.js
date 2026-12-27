@@ -163,6 +163,7 @@ function explain(error) {
       : ['Відкрий застосунок у Telegram', 'Він працює з чату з ботом, бо звідти бере твої фільтри.'];
   }
   if (error.status === 403) return ['Усі місця зайняті', 'Бот поки що невеликий. Спробуй, будь ласка, пізніше.'];
+  if (error.status === 429) return ['Забагато запитів', 'Зачекай хвилину й спробуй ще раз.'];
   if (error.status) return ['Щось зламалося на сервері', 'Спробуй ще раз за хвилину.'];
   return ['Немає зв\'язку', 'Перевір інтернет і спробуй ще раз.'];
 }
@@ -198,7 +199,7 @@ function toast(text, action, run) {
 /** An action has not worked, and the page is as it was before it. */
 function fail(error) {
   if (expired(error)) toast('Сесія застаріла. Закрий застосунок і відкрий ще раз.', 'Закрити', () => tg.close());
-  else toast(explain(error)[0]);
+  else toast(error.status === 429 ? explain(error).join('. ') : explain(error)[0]);
 }
 
 const sheet = $('#sheet');
