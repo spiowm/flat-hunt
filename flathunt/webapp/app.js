@@ -239,11 +239,18 @@ function openAd(id) {
   show({ view: 'ad', id });
 }
 
+let left = -Infinity;
+/** The history answers later, and a second press before that would leave the app. */
+function leaveAd() {
+  if (route.view !== 'ad' || performance.now() - left < 500) return;
+  left = performance.now();
+  history.back();
+}
+
 function goBack() {
   if (sheet.open) sheet.close();
   else if ($('.gallery.full')) $('.gallery.full').classList.remove('full');
-  else if (route.view === 'ad') history.back();
-  syncBack();
+  else leaveAd();
 }
 
 function syncBack() {
@@ -915,7 +922,7 @@ enter.ad = async ({ id }) => {
     const failure = errorState(error, () => enter.ad({ id }));
     if (error.status === 404) {
       drawNoAd(h('div', { class: 'state' }, h('h2', {}, 'Цього оголошення вже немає'),
-        h('p', { class: 'muted' }, 'Його зняли, або посилання застаріло.'), button('До пошуку', () => history.back())));
+        h('p', { class: 'muted' }, 'Його зняли, або посилання застаріло.'), button('До пошуку', leaveAd)));
     } else if (brief) {
       drawAd(brief, false, failure);
       toast('Подробиці не завантажились');       // what failed is below the photo and may be out of sight
@@ -1045,7 +1052,7 @@ function share(ad) {
 
 function report(ad) {
   const act = (label, name, kind, done) => h('button', {
-    type: 'button', class: 'btn stack', onclick: () => { sheet.close(); history.back(); dismiss(ad, kind, done); },
+    type: 'button', class: 'btn stack', onclick: () => { sheet.close(); leaveAd(); dismiss(ad, kind, done); },
   }, icon(name, 'icon s'), label);
   openSheet('Що не так?',
     act('Уже здано', 'i-check', 'rented', 'Дякую, більше не покажу'),
@@ -1429,6 +1436,7 @@ async function start() {
 
 window.addEventListener('popstate', (event) => {
   if (!me) return;
+  left = -Infinity;
   if (sheet.open) sheet.close();
   // No state means that the address was changed by hand
   show(event.state?.view ? event.state : fromAddress());
