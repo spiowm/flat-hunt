@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS ads (
     llm_tries      INTEGER DEFAULT 0,
     dup_of         TEXT,
     source_group   TEXT,
+    price_other    INTEGER,               -- the most another listing asks for the same flat
     misses         INTEGER DEFAULT 0,
     first_seen     TEXT,
     last_seen      TEXT
@@ -272,6 +273,23 @@ def get_ad(conn, ad_id):
     return conn.execute("SELECT * FROM ads WHERE id = ?", (ad_id,)).fetchone()
 
 
+def current(conn, ad_id):
+    """The listing that now stands for this flat. Buttons under old messages
+    keep the id of a copy that may have given way to a cheaper one."""
+    return conn.execute("SELECT * FROM ads WHERE id = (SELECT ifnull(dup_of, id) FROM ads WHERE id = ?)",
+                        (ad_id,)).fetchone()
+
+
+def copies(conn, ad_id):
+    """Other live listings of the same flat, cheapest first, one per link."""
+    rows = conn.execute(
+        """SELECT * FROM ads WHERE dup_of = ? AND unfit IS NULL AND ifnull(misses, 0) < ?
+           AND ifnull(risk_level, '') != 'high' AND price IS NOT NULL ORDER BY price, id LIKE 'lun:%'""",
+        (ad_id, MISS_LIMIT)).fetchall()
+    links = {norm_url(get_ad(conn, ad_id)["url"])}
+    return [r for r in rows if (link := norm_url(r["url"])) not in links and not links.add(link)]
+
+
 def split_address(street):
     """"вул. Тараса Шевченка, 152-А" -> ("шевченка", "152а").
 
@@ -413,17 +431,19 @@ def mark_sent(conn, chat_id, ad_ids, kind="push"):
 
 def viewed_ids(conn, chat_id):
     """What the person has really looked at, as opposed to the unseen backlog."""
-    return {r["ad_id"] for r in conn.execute(
-        "SELECT ad_id FROM deliveries WHERE chat_id = ? AND kind != 'backlog'", (chat_id,))}
+    return _delivered(conn, chat_id, "AND d.kind != 'backlog'")
 
 
 def seen_ids(conn, chat_id):
+    return _delivered(conn, chat_id)
+
+
+def _delivered(conn, chat_id, only=""):
     """Already shown. A duplicate of something shown counts as shown too: the
-    canonical row can change when an owner's copy of an agency listing appears."""
-    return {r["id"] for r in conn.execute(
-        """SELECT ad_id id FROM deliveries WHERE chat_id = :c
-           UNION SELECT a.dup_of FROM ads a JOIN deliveries d ON d.ad_id = a.id
-                 WHERE d.chat_id = :c AND a.dup_of IS NOT NULL""", {"c": chat_id})}
+    canonical row can change when a cheaper copy of the same flat appears."""
+    return {i for r in conn.execute(
+        f"""SELECT d.ad_id, a.dup_of FROM deliveries d LEFT JOIN ads a ON a.id = d.ad_id
+            WHERE d.chat_id = ? {only}""", (chat_id,)) for i in r if i}
 
 
 def react(conn, chat_id, ad_id, kind):
@@ -441,6 +461,20 @@ def react(conn, chat_id, ad_id, kind):
 def reactions(conn, chat_id):
     return {r["ad_id"]: r["kind"] for r in conn.execute(
         "SELECT ad_id, kind FROM reactions WHERE chat_id = ?", (chat_id,))}
+
+
+def follow_copies(conn):
+    """Move reactions to the listing that now stands for the flat.
+
+    A saved flat whose listing was taken down is saved again when another
+    listing of it is there.
+    """
+    copies = "(SELECT id FROM ads WHERE dup_of IS NOT NULL)"
+    conn.execute(f"""UPDATE OR IGNORE reactions SET ad_id = (SELECT dup_of FROM ads WHERE id = ad_id)
+                     WHERE ad_id IN {copies}""")
+    conn.execute(f"DELETE FROM reactions WHERE ad_id IN {copies}")
+    conn.execute("""UPDATE reactions SET kind = 'like' WHERE kind = 'gone' AND ad_id IN
+                    (SELECT id FROM ads WHERE ifnull(misses, 0) < ? AND unfit IS NULL)""", (MISS_LIMIT,))
 
 
 def favourites(conn, chat_id):

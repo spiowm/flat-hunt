@@ -961,6 +961,17 @@ function factsPart(ad) {
   return h('section', {}, h('h2', {}, 'Подробиці'), h('dl', { class: 'facts' }, rows.map(([term, value]) => [h('dt', {}, term), h('dd', {}, value)])));
 }
 
+/** The same flat is often given to several agencies, and they ask different money for it. */
+function copiesPart(ad) {
+  const rows = ad.copies.filter((copy) => https(copy.url));
+  if (!rows.length) return null;
+  return h('section', {}, h('h2', {}, 'Ця ж квартира в інших'), h('ul', { class: 'copies' }, rows.map((copy) => h('li', {},
+    h('button', { type: 'button', onclick: () => openLink(copy.url) },
+      h('b', {}, money(copy.price)),
+      h('span', { class: 'muted' }, [copy.site, copy.owner ? 'власник' : 'агенція', copy.warn && 'обережно'].filter(Boolean).join(' · ')),
+      icon('i-right', 'icon s'))))));
+}
+
 const NOTES = {
   street: 'Приблизно: відома вулиця, а номер будинку не вказано.',
   district: 'Адреси в оголошенні немає, показано центр району.',
@@ -1029,6 +1040,7 @@ function drawAd(ad, full) {
         h('p', { class: 'below' }, facts(ad)), reasonList(ad)),
       marketPart(ad),
       wherePart(ad, full),
+      full && copiesPart(ad),
       full && factsPart(ad),
       full && aboutPart(ad),
       full && h('section', {}, h('button', { type: 'button', class: 'btn', onclick: () => report(ad) }, icon('i-flag', 'icon s'), 'Щось не так')),

@@ -128,6 +128,17 @@ def reject(ad, prefs, walk=None):
     return None
 
 
+def fee(ad):
+    """The agency fee spread over the first year, per month."""
+    price, commission = ad["price"], ad["commission"]
+    if commission == "повна":
+        return price / 12
+    if commission == "половина" or (commission is None and ad["is_business"]):
+        # An agency that does not mention its fee: half a month is the usual one
+        return price / 24
+    return 0
+
+
 def real_cost(ad, cfg, payers=1):
     """What it really costs per payer per month in the first year.
 
@@ -142,12 +153,7 @@ def real_cost(ad, cfg, payers=1):
         table = cfg.get("utilities_estimate") or {}
         total += float(table.get(min(ad.get("rooms") or 1, 4), 2000))
 
-    commission = ad.get("commission")
-    if commission == "повна":
-        total += price / 12
-    elif commission == "половина" or (commission is None and ad.get("is_business")):
-        # An agency that does not mention its fee: half a month is the usual one
-        total += price / 24
+    total += fee({"commission": None, "is_business": None, **ad})
     if total == price:
         return round(total / max(1, payers))
     return round(total / max(1, payers) / 100) * 100       # an estimate, and it should look like one

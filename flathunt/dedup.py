@@ -9,9 +9,17 @@ All links are gathered first and only then is one listing chosen per group.
 Three independent passes used to do this, and they could mark two copies as
 duplicates of each other, which hid the flat altogether.
 """
-from . import photo, risk, store
+from datetime import UTC, datetime, timedelta
+
+from . import match, photo, risk, store
 
 STOLEN = "ті самі фото в іншої квартири"
+
+# Listings that differ by less ask the same: every site has its own dollar rate
+SAME_PRICE = 1.03
+# A listing taken down this recently still links the flat to its next listing,
+# so that a repost is not news to those who have already seen or hidden it
+REMEMBER = timedelta(days=30)
 
 
 class _Groups:
@@ -77,18 +85,39 @@ def _photo_clusters(rows):
     return [c for c in clusters if len(c) > 1]
 
 
-def _rank(row):
-    """The owner's listing comes first, since it is the one without a fee,
-    then the site itself before an aggregator copy, then the oldest."""
-    return (row["is_business"] or 0, row["id"].startswith("lun:"), row["first_seen"] or "")
+def _live(row):
+    return (row["misses"] or 0) < store.MISS_LIMIT
+
+
+def _in_order(group, suspicious):
+    """The listing to show comes first.
+
+    That is the cheapest one over a year with the agency fee, then the owner,
+    then the site itself before an aggregator copy, then the oldest. A copy with
+    signs of fraud never stands for the flat while there is a clean one: a low
+    price over somebody else's photos is the usual bait.
+    """
+    def yearly(row):
+        return row["price"] + match.fee(row) if row["price"] else float("inf")
+
+    def doubtful(row):
+        return not _live(row) or row["id"] in suspicious
+
+    cheapest = min((yearly(r) for r in group if not doubtful(r)), default=float("inf"))
+    return sorted(group, key=lambda r: (
+        not _live(r), doubtful(r), yearly(r) > cheapest * SAME_PRICE, r["is_business"] or 0,
+        r["id"].startswith("lun:"), r["first_seen"] or ""))
 
 
 def sweep(conn):
-    """Recompute duplicates over live listings. Returns (duplicates, stolen photos)."""
+    """Recompute duplicates. Returns (duplicates, stolen photos)."""
+    recent = (datetime.now(UTC) - REMEMBER).isoformat(timespec="seconds")
     rows = conn.execute(
-        """SELECT id, url, source, price, area, floor, rooms, street, first_seen, is_business,
-                  photo_hash, risk_flags, risk_level, user_created
-           FROM ads WHERE ifnull(misses, 0) < ? AND unfit IS NULL""", (store.MISS_LIMIT,)).fetchall()
+        """SELECT id, url, source, price, area, floor, rooms, street, first_seen, is_business, commission,
+                  photo_hash, risk_flags, risk_level, user_created, misses
+           FROM ads WHERE unfit IS NULL AND (ifnull(misses, 0) < ? OR last_seen > ?)""",
+        (store.MISS_LIMIT, recent)).fetchall()
+    suspicious = {r["id"] for r in rows if r["risk_level"] in ("medium", "high")}
     groups = _Groups()
 
     by_url, by_numbers = {}, {}
@@ -112,8 +141,10 @@ def sweep(conn):
         # Another flat under the same picture. Agencies do it out of laziness,
         # one photo for a whole building, a scheme does it with accounts made
         # for the purpose. An agency logo repeats dozens of times and is skipped.
+        cluster = [r for r in cluster if _live(r)]
         if len({groups.find(r["id"]) for r in cluster}) > 1 and len(cluster) <= 4:
             for row in cluster:
+                suspicious.add(row["id"])
                 age = risk.age_days(row["user_created"])
                 risk.mark(conn, row, STOLEN, "high" if age is not None and age < 365 else "medium")
                 stolen += 1
@@ -122,18 +153,23 @@ def sweep(conn):
     for row in rows:
         members.setdefault(groups.find(row["id"]), []).append(row)
 
-    conn.execute("UPDATE ads SET dup_of = NULL, source_group = NULL WHERE dup_of IS NOT NULL")
+    conn.execute("""UPDATE ads SET dup_of = NULL, source_group = NULL, price_other = NULL
+                    WHERE dup_of IS NOT NULL OR source_group IS NOT NULL""")
     marked = 0
     for group in members.values():
-        if len(group) < 2:
+        live = [r for r in group if _live(r)]
+        if len(group) < 2 or not live:
             continue
-        group.sort(key=_rank)
-        canonical = group[0]["id"]
-        sources = ",".join(sorted({r["source"] for r in group}))
-        for other in group[1:]:
-            conn.execute("UPDATE ads SET dup_of = ? WHERE id = ?", (canonical, other["id"]))
-            store.merge_from_duplicate(conn, canonical, other["id"])
-            marked += 1
-        conn.execute("UPDATE ads SET source_group = ? WHERE id = ?", (sources, canonical))
+        first, *others = _in_order(group, suspicious)
+        for other in others:
+            conn.execute("UPDATE ads SET dup_of = ? WHERE id = ?", (first["id"], other["id"]))
+            store.merge_from_duplicate(conn, first["id"], other["id"])
+            marked += _live(other)
+        asked = [r["price"] for r in live if r["price"] and r["id"] not in suspicious]
+        dearest = max(asked, default=0)
+        conn.execute("UPDATE ads SET source_group = ?, price_other = ? WHERE id = ?", (
+            ",".join(sorted({r["source"] for r in live})),
+            dearest if first["price"] and dearest > first["price"] * SAME_PRICE else None, first["id"]))
+    store.follow_copies(conn)
     conn.commit()
     return marked, stolen

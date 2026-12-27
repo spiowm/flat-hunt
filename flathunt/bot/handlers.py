@@ -375,15 +375,15 @@ async def _page(message, what, pos, conn, cfg, user, prefs, new=False):
                 "Зараз нічого не підходить. Спробуй підняти бюджет або збільшити відстань у «Фільтрах».")
         return await message.answer(text)
 
-    ad = delivery.dress(conn, cfg, store.get_ad(conn, ad_id), prefs)
-    liked = store.reactions(conn, chat_id).get(ad_id) == "like"
+    ad = delivery.dress(conn, cfg, store.current(conn, ad_id), prefs)
+    liked = store.reactions(conn, chat_id).get(ad["id"]) == "like"
     options = {"liked": liked, "what": what, "pos": pos, "total": len(ids)}
     prices = delivery.market_now(conn)
     if new:
         await delivery.send_card(message.bot, chat_id, ad, prefs, prices, **options)
     else:
         await delivery.edit_card(message, ad, prefs, prices, **options)
-    store.mark_sent(conn, chat_id, [ad_id], "browse")
+    store.mark_sent(conn, chat_id, [ad["id"]], "browse")
 
 
 @router.callback_query(Nav.filter())
@@ -420,7 +420,7 @@ async def _photos(query, ad):
 @router.callback_query(Act.filter())
 async def act(query, callback_data, conn, cfg, user, prefs):
     do, chat_id, data = callback_data.do, user["chat_id"], callback_data
-    ad = store.get_ad(conn, data.ad)
+    ad = store.current(conn, data.ad)
     if ad is None or not isinstance(query.message, Message):
         return await query.answer("Це оголошення вже недоступне")
     store.log_event(conn, chat_id, do, ad["id"], where=data.what)

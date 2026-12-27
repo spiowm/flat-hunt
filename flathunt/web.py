@@ -152,9 +152,10 @@ async def ads(request):
 
 async def ad_page(request):
     conn, cfg, chat_id, prefs = request.app[CONN], request.app[CFG], request[USER]["chat_id"], request[PREFS]
-    ad_id = request.match_info["id"]
-    if store.get_ad(conn, ad_id) is None:
+    row = store.current(conn, request.match_info["id"])
+    if row is None:
         return web.json_response({"error": "gone"}, status=404)
+    ad_id = row["id"]
     alive = await delivery.verify(ad_id, cfg, prefs)
     row = store.get_ad(conn, ad_id)
     ad = delivery.dress(conn, cfg, row, prefs)
@@ -167,14 +168,18 @@ async def ad_page(request):
         "renovation": row["renovation"], "utilities": row["utilities"], "commission": row["commission"],
         "deposit": row["deposit"], "min_term": row["min_term"], "pets": row["pets"], "kids": row["kids"],
         "backup_power": row["backup_power"], "seller_age": cards.age_words(row["user_created"]),
-        "route": cards.route_link(ad, prefs)})
+        "route": cards.route_link(ad, prefs),
+        "copies": [{"url": r["url"], "price": r["price"], "owner": not r["is_business"],
+                    "site": cards.SITES.get(r["source"], r["source"]),
+                    "warn": r["risk_level"] == "medium"} for r in store.copies(conn, ad_id)]})
 
 
 async def react(request):
     conn, chat_id = request.app[CONN], request[USER]["chat_id"]
-    ad_id, kind = request.match_info["id"], (await request.json()).get("kind")
-    if kind not in (None, "like", "hide", "rented", "scam") or store.get_ad(conn, ad_id) is None:
+    row, kind = store.current(conn, request.match_info["id"]), (await request.json()).get("kind")
+    if kind not in (None, "like", "hide", "rented", "scam") or row is None:
         raise ValueError("reaction")
+    ad_id = row["id"]
     store.react(conn, chat_id, ad_id, kind)
     store.log_event(conn, chat_id, kind or "unreact", ad_id, where="app")
     if kind == "rented":

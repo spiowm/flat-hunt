@@ -118,6 +118,8 @@ def reasons(ad, prefs, prices=None):
         elif percent >= 15:
             con.append(f"на {percent}% дорожче за схожі {where}")
 
+    if ad.get("price_other"):
+        pro.append(f"в інших оголошеннях ця квартира до {money(ad['price_other'])}")
     if ad.get("price_drop"):
         pro.append(f"ціна впала на {money(ad['price_drop'])}")
     if ad.get("commission") == "немає":

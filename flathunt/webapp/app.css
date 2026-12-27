@@ -236,6 +236,11 @@ body.fullscreen .gallery.full .shut { top: calc(12px + var(--tg-safe-area-inset-
 .legend { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; color: var(--muted); font-size: 14px; }
 .legend span:last-child { text-align: right; }
 
+.copies button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; text-align: left; }
+.copies b { min-width: 84px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.copies span { flex: 1; min-width: 0; }
+.copies .icon { color: var(--muted); }
+
 .facts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); font-size: 15px; }
 .facts dt, .facts dd { padding: 7px 0; }
 .facts dt { color: var(--muted); padding-right: 12px; }
