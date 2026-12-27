@@ -678,6 +678,7 @@ def test_news_about_a_saved_flat_survives_a_broken_connection(env, conn, cfg, mo
     flats(conn, 1)
     store.react(conn, 1001, "olx:0", "like")
     store.mark_gone(conn, "olx:0")
+    conn.commit()
     real, broken = type(env.bot).send_message, [True]
 
     async def flaky(bot, *args, **kwargs):
@@ -795,6 +796,24 @@ def test_two_quick_taps_bring_one_card(env, conn, monkeypatch, button):
 
     assert asyncio.run(talk()) == 1
     assert not handlers._working
+
+
+def test_a_write_that_failed_halfway_does_not_lock_the_database(env, conn, cfg, monkeypatch, caplog):
+    """The connection is shared: with a transaction left open every later write is refused until a restart."""
+    ready(conn)
+    flats(conn, 1)
+
+    def halfway(conn, chat_id, *_):
+        conn.execute("UPDATE users SET name = 'half' WHERE chat_id = ?", (chat_id,))
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(store, "touch_user", halfway)
+    asyncio.run(person(env).send("/settings"))
+    assert not conn.in_transaction
+    monkeypatch.setattr(delivery, "fresh_for", lambda conn, cfg, user, prefs: halfway(conn, user["chat_id"]))
+    assert asyncio.run(delivery.deliver(env.bot, conn, cfg)) == 0
+    assert not conn.in_transaction
+    caplog.clear()
 
 
 @pytest.mark.parametrize("way", ["a button", "a message"])

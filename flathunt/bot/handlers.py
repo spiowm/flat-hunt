@@ -118,8 +118,9 @@ async def _put(query, text, keyboard=None):
 
 
 @router.errors()
-async def failed(event):
+async def failed(event, conn):
     """Something has broken. Silence looks like a dead bot, and the button keeps spinning."""
+    conn.rollback()                 # a write left halfway would lock the database for everybody
     update = event.update
     log.error("update %s failed", update.update_id, exc_info=event.exception)
     text = "Щось пішло не так. Спробуй, будь ласка, ще раз за хвилину."

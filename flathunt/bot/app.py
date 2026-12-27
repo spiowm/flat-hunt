@@ -30,7 +30,7 @@ def make_bot(token):
 
 
 def make_dispatcher(conn, cfg):
-    dp = Dispatcher()
+    dp = Dispatcher(conn=conn)           # for the handler of failures, which has no person
     screens.app_url = cfg["bot"]["webapp_url"]
     people = handlers.People(conn, cfg)
     for kind in (dp.message, dp.callback_query, dp.my_chat_member):

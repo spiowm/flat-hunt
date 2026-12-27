@@ -284,6 +284,7 @@ async def deliver(bot, conn, cfg):
             log.warning("telegram asks to wait %s s", exc.retry_after)
             await asyncio.sleep(exc.retry_after)
         except Exception:
+            conn.rollback()             # a write left halfway would lock the database for everybody
             log.exception("delivery to a user failed")
     if total:
         log.info("sent %d cards", total)
