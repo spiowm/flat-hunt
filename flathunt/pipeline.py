@@ -53,7 +53,8 @@ def locate_pending(conn, cfg):
     deadline = time.monotonic() + cfg["geo"]["seconds_per_pass"]
     rows = conn.execute(
         """SELECT id, title, description, district, street, street_kind, street_conf, lat, lon FROM ads
-           WHERE lat IS NULL AND ifnull(misses, 0) < ? ORDER BY created_time DESC""",
+           WHERE lat IS NULL AND dup_of IS NULL AND unfit IS NULL AND ifnull(misses, 0) < ?
+           ORDER BY created_time DESC""",
         (store.MISS_LIMIT,)).fetchall()
     done = 0
     for row in rows:
@@ -190,9 +191,10 @@ def run(conn, cfg, only=None):
     """The whole pass."""
     started = time.monotonic()
     crawl(conn, cfg, only)
+    judge(conn, cfg)                       # first, so that copies are not geocoded
+    photo.fill_missing(conn, limit=cfg["collector"]["photo_hashes_per_pass"])
     locate_pending(conn, cfg)
     judge(conn, cfg)
-    photo.fill_missing(conn, limit=cfg["collector"]["photo_hashes_per_pass"])
     if enrich(conn, cfg):
         judge(conn, cfg)
     store.prune_events(conn)
