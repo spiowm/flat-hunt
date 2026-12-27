@@ -873,7 +873,7 @@ function buildFilters() {
     scroller('Фільтри', h('div', { class: 'page' },
       when(() => !me.ready, h('div', { class: 'welcome' }, icon('logo', 'logo big'),
         h('div', {}, h('h1', {}, 'Знайдімо тобі квартиру'),
-          h('p', { class: 'muted' }, 'Шукаю оренду у Львові на OLX, ЛУН, DIM.RIA і Real Estate Lviv. Досить обрати кімнати й бюджет, решта за бажанням.')))),
+          h('p', { class: 'muted' }, 'Шукаю оренду у Львові на OLX, ЛУН і DIM.RIA. Досить обрати кімнати й бюджет, решта за бажанням.')))),
       when(() => me.ready, h('div', { class: 'head' }, h('h1', {}, 'Фільтри'))),
 
       part('Хто житиме',

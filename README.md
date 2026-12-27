@@ -4,7 +4,7 @@
 
 <h1 align="center">flat-hunt</h1>
 
-<p align="center">A Telegram bot and Mini App for renting a flat or a room in Lviv. It reads the listings of OLX, LUN, DIM.RIA and Real Estate Lviv, shows each flat once, works out the real monthly cost and the walk to your university or work, warns about likely scams and writes only when something fits.</p>
+<p align="center">A Telegram bot and Mini App for renting a flat or a room in Lviv. It reads the listings of OLX, LUN and DIM.RIA, shows each flat once, works out the real monthly cost and the walk to your university or work, warns about likely scams and writes only when something fits.</p>
 
 <p align="center">
   <a href="https://github.com/spiowm/flat-hunt/actions/workflows/ci.yml"><img src="https://github.com/spiowm/flat-hunt/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -40,7 +40,7 @@ flowchart LR
     OLX[OLX<br/>JSON endpoint] --> F[(Facts<br/>SQLite)]
     LUN[LUN<br/>Next.js payload] --> F
     RIA[DIM.RIA<br/>catalogue state] --> F
-    REL[Real Estate Lviv<br/>list pages] --> F
+    REL[Real Estate Lviv<br/>list pages, off by default] -.-> F
     F --> J[Judge<br/>junk, scams, duplicates,<br/>market median]
     J --> G[Geocode<br/>Nominatim]
     J --> LLM[[Gemini<br/>JSON schema, once per listing]]
@@ -108,7 +108,7 @@ There are 654 tests, all offline. Conversations run against the fake Telegram fr
 | OLX | JSON endpoint of the search page, 50 full listings per request | Largest volume, rooms, seller account age |
 | LUN | Next.js streamed payload of list pages | rieltor.ua, structured addresses, phones, photo categories |
 | DIM.RIA | `__INITIAL_STATE__` of catalogue pages | House numbers and building coordinates |
-| Real Estate Lviv | HTML of the first list pages, once an hour | Agency listings, two in five of which are nowhere else |
+| Real Estate Lviv | HTML of the first list pages, once an hour | Agency listings, two in five of which are nowhere else. Off by default: the site answers hosted servers with a browser check |
 
 ## Setup
 

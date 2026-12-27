@@ -10,7 +10,9 @@ sources:
   dimria:
     enabled: true
   relviv:                  # real-estate.lviv.ua
-    enabled: true
+    # Off: the site answers a hosted server with a browser check, which is not bypassed.
+    # From a home connection it works
+    enabled: false
     # The site refused the fourteenth request of a full crawl. New listings are on
     # the first pages, so only those are read, and rarely
     deep: false
