@@ -547,6 +547,7 @@ ALIASES = {
 # In a link of Google "!3d…!4d…" is the place itself, the rest is the middle of the screen
 POINT_RES = (re.compile(r"!3d(\d\d\.\d+)!4d(\d\d\.\d+)"), re.compile(r"\b(49\.\d+)\D{1,6}(2[34]\.\d+)"))
 LINK_RE = re.compile(r"https?:|goo\.gl|www\.", re.IGNORECASE)
+PATIENCE = 8                      # a person is waiting for the answer
 HOUSE_IN_QUERY = re.compile(r"\b(\d{1,3})\s*-?\s*([а-яіїєґa-z]?)\b", re.IGNORECASE)
 
 
@@ -559,7 +560,7 @@ def _photon(query, cfg):
     a, b, c, d = LVIV_BBOX
     r = requests.get(PHOTON, params={"q": f"{query}, {CITY}", "lat": 49.84, "lon": 24.03, "limit": 5,
                                      "bbox": f"{c},{a},{d},{b}"},
-                     headers={"User-Agent": _user_agent(cfg)}, timeout=15)
+                     headers={"User-Agent": _user_agent(cfg)}, timeout=PATIENCE)
     r.raise_for_status()
     house = HOUSE_IN_QUERY.search(query)
     for item in r.json().get("features") or []:
@@ -578,7 +579,7 @@ def _photon(query, cfg):
 def _nominatim(query, cfg):
     r = requests.get(cfg["geo"]["nominatim_url"],
                      params={"format": "json", "limit": 1, "addressdetails": 1, "q": f"{query}, {CITY}, Україна"},
-                     headers={"User-Agent": _user_agent(cfg)}, timeout=15)
+                     headers={"User-Agent": _user_agent(cfg)}, timeout=PATIENCE)
     r.raise_for_status()
     for item in r.json():
         lat, lon = float(item["lat"]), float(item["lon"])

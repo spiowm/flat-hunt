@@ -230,6 +230,19 @@ def test_nothing_to_look_for(cfg, monkeypatch, text):
     assert geo.find_place(text, cfg) is None
 
 
+def test_a_person_does_not_wait_half_a_minute(cfg, monkeypatch):
+    waits = []
+
+    def get(url, timeout, **kwargs):
+        waits.append(timeout)
+        raise OSError("timeout")
+
+    monkeypatch.setattr(geo.requests, "get", get)
+    with pytest.raises(geo.Unavailable):
+        geo.find_place("Наукова 7", cfg)
+    assert len(waits) == 2 and sum(waits) <= 20
+
+
 @pytest.mark.parametrize("down", [(), ("photon",), ("nominatim",), ("photon", "nominatim")])
 def test_no_such_place_is_said_only_when_both_have_answered(cfg, monkeypatch, down):
     """During an outage a person read that there is no such address in Lviv."""
