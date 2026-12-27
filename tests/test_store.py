@@ -1,7 +1,7 @@
 """What the database keeps, forgets and survives."""
 import sqlite3
 
-from flathunt import geo, pipeline, store
+from flathunt import geo, pipeline, stats, store
 from flathunt.prefs import Prefs
 
 from .conftest import put
@@ -138,3 +138,11 @@ def test_what_was_on_its_way_to_a_deleted_person_does_not_stay(conn):
     store.prune_events(conn)
     for table in ("deliveries", "reactions", "events"):
         assert [r["chat_id"] for r in conn.execute(f"SELECT chat_id FROM {table}")] == [2]
+
+
+def test_the_report_counts_what_people_can_see(conn):
+    """Sixty-six listings hidden as risky were reported as live."""
+    put(conn, id="olx:1", misses=0, street_conf="вул+буд")
+    put(conn, id="olx:2", misses=0, street_conf="вул")
+    put(conn, id="olx:3", misses=0, street_conf="вул+буд", risk_level="high")
+    assert "живих 2, з них з точною адресою 1" in stats.report(conn)

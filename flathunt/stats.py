@@ -1,6 +1,9 @@
 """What is going on: for the owner of the bot, in the chat and in the console."""
 from datetime import UTC, datetime, timedelta
 
+from . import store
+from .match import EXACT
+
 
 def _since(days):
     return (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
@@ -16,6 +19,7 @@ def report(conn):
         "SELECT action, count(*) FROM events WHERE ts >= ? GROUP BY action", (week,)).fetchall())
     came = one("SELECT count(DISTINCT chat_id) FROM events WHERE action = 'start' AND ts >= ?", week)
     done = one("SELECT count(DISTINCT chat_id) FROM events WHERE action = 'onboarded' AND ts >= ?", week)
+    live = store.live_ads(conn)
 
     lines = [
         "<b>Люди</b>",
@@ -28,10 +32,7 @@ def report(conn):
         f"скарги: здано {did.get('rented', 0)}, шахраї {did.get('scam', 0)}; знайшли житло {did.get('found_home', 0)}",
         "",
         "<b>Оголошення</b>",
-        f"живих {one('SELECT count(*) FROM ads WHERE ifnull(misses, 0) < 2 AND unfit IS NULL AND dup_of IS NULL')}, "
-        f"з них з точною адресою "
-        + str(one("SELECT count(*) FROM ads WHERE ifnull(misses, 0) < 2 AND unfit IS NULL AND dup_of IS NULL "
-                  "AND street_conf IN ('вул+буд', 'модель+буд')")),
+        f"живих {len(live)}, з них з точною адресою {sum(ad['street_conf'] in EXACT for ad in live)}",
         "",
         "<b>Джерела, останній збір</b>",
     ]
