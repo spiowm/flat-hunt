@@ -477,7 +477,7 @@ async def _photos(query, ad):
         await query.message.answer_media_group([InputMediaPhoto(media=u) for u in urls])
     except TelegramBadRequest as exc:
         log.info("album of %s refused: %s", ad["id"], exc.message)
-        await query.message.answer(f"Фото не завантажились, подивись на сайті: {ad['url']}")
+        await query.message.answer(f"Фото не завантажились, подивись на сайті: {cards.escape(ad['url'])}")
 
 
 @router.callback_query(Act.filter())

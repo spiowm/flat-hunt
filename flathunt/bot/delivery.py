@@ -248,7 +248,7 @@ async def _favourites_news(bot, conn, user):
             text, now = f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}.", "gone"
         elif drop := store.drop_between(ad["saved_price"], ad["price"]):
             text = (f"📉 Збережена {cards.kind(ad)} подешевшала на {cards.money(drop)}: "
-                    f"<b>{name}</b>, тепер {cards.money(ad['price'])}.\n{ad['url']}")
+                    f"<b>{name}</b>, тепер {cards.money(ad['price'])}.\n{cards.escape(ad['url'])}")
             now = "like"                    # saved again, it remembers the new price
         else:
             continue

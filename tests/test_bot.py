@@ -39,7 +39,7 @@ def env(conn, cfg, monkeypatch):
     monkeypatch.setattr(delivery, "verify", alive)
     monkeypatch.setattr(delivery, "quiet_now", lambda prefs, now=None: False)
     handlers._lists.clear()
-    world = Blueprint()
+    world = Blueprint(default=app.make_bot("42:TEST").default)     # broken markup is refused here too
     for uid, name in ((1001, "Оля"), (1002, "Іван")):
         world.add_private_chat(world.add_user(id=uid, first_name=name))
     environment = BotTestEnvironment(blueprint=world, dispatcher=app.make_dispatcher(conn, cfg))

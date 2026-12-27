@@ -11,6 +11,7 @@ from flathunt import geo, store
 from flathunt.bot import delivery
 from flathunt.prefs import DAILY
 
+from .conftest import put
 from .test_bot import env, flats, ready  # noqa: F401
 
 quiet_now = delivery.quiet_now          # the fixture `env` turns the night off
@@ -185,3 +186,17 @@ def test_a_saved_flat_is_reported_at_every_turn_and_only_once(env, conn, cfg):
         conn.commit()
         rounds(env, conn, cfg, 2)
     assert [m.text[0] for m in env.calls.all(SendMessage)] == ["📉", "📉", "😔", "📉"]
+
+
+def test_what_a_seller_typed_never_breaks_the_markup(env, conn, cfg):
+    nasty = "<b>Зелена & Ко"
+    ready(conn)
+    flats(conn, 1, street=nasty, title=nasty, district=None, renovation=nasty, restrictions=nasty,
+          url="https://x/?a=1&lt=<b>")
+    rounds(env, conn, cfg, 1)
+    store.react(conn, 1001, "olx:0", "like")
+    put(conn, id="olx:0", price=8000)
+    rounds(env, conn, cfg, 1)
+    card, news = (m.text for m in env.chat(1001).messages)
+    assert nasty in card
+    assert nasty in news and news.endswith("https://x/?a=1&lt=<b>")
