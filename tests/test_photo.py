@@ -29,7 +29,8 @@ def test_hash_survives_another_format_and_size(serve):
     for content in (picture(), picture(quality=40), picture((200, 150), format="WEBP"), picture(format="PNG")):
         serve(content)
         hashes.append(photo.hash_url("http://x"))
-    assert all(photo.distance(hashes[0], h) <= photo.SAME for h in hashes)
+    first, *others = (int(h, 16) for h in hashes)
+    assert all((first ^ other).bit_count() <= photo.SAME for other in others)
 
 
 def test_only_the_formats_of_photos_are_opened(serve):

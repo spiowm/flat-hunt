@@ -56,14 +56,7 @@ def hash_url(url, timeout=20):
         return None
 
 
-def distance(a, b):
-    """How many bits differ. Up to 6 is practically the same photo."""
-    if not a or not b:
-        return 64
-    return (int(a, 16) ^ int(b, 16)).bit_count()
-
-
-SAME = 6
+SAME = 6              # of 64 bits may differ in what is practically the same photo
 # Pictures of the others come from a CDN. This one serves them from the same
 # server that refuses requests in a row, so they are taken one by one
 SLOW, SLOW_PER_PASS, SLOW_DELAY = "relviv:", 20, 1.0
