@@ -33,7 +33,7 @@ from .conftest import put
 
 
 @pytest.fixture()
-def env(conn, cfg, monkeypatch):
+def env(conn, cfg, monkeypatch, caplog):
     async def alive(ad_id, cfg, prefs):
         return store.get_ad(conn, ad_id)["misses"] < store.MISS_LIMIT
 
@@ -46,6 +46,9 @@ def env(conn, cfg, monkeypatch):
     environment = BotTestEnvironment(blueprint=world, dispatcher=app.make_dispatcher(conn, cfg))
     yield environment
     environment.dispose_sync()
+    # The person gets an apology instead of an exception, and a test must not take it for an answer
+    broken = [r for r in caplog.get_records("call") if r.name == handlers.log.name and r.levelname == "ERROR"]
+    assert not broken, broken[0].exc_text or broken[0].exc_info[1]
 
 
 def person(env, uid=1001):
@@ -571,3 +574,20 @@ def test_two_quick_taps_turn_one_page(env, conn, monkeypatch):
         return env.calls.count(SendMessage) - sent
 
     assert asyncio.run(talk()) <= 1
+
+
+@pytest.mark.parametrize("way", ["a button", "a message"])
+def test_a_failure_is_admitted_and_not_kept_silent(env, conn, monkeypatch, caplog, way):
+    ready(conn)
+
+    async def talk():
+        user = person(env)
+        await user.send("/settings")
+        monkeypatch.setattr(handlers, "_render", lambda *a: 1 / 0)
+        await (user.click(Go(to="budget").pack()) if way == "a button" else user.send("/settings"))
+
+    asyncio.run(talk())
+    said = env.calls.last(AnswerCallbackQuery if way == "a button" else SendMessage).text
+    assert "Щось пішло не так" in said
+    assert "ZeroDivisionError" in caplog.text, "and the operator sees the reason"
+    caplog.clear()

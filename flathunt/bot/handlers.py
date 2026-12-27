@@ -7,7 +7,7 @@ from contextlib import suppress
 
 from aiogram import BaseMiddleware, F, Router
 from aiogram.enums import ChatType
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import KICKED, MEMBER, ChatMemberUpdatedFilter, Command, CommandStart
 from aiogram.types import CallbackQuery, ChatMemberUpdated, InputMediaPhoto, Message
 
@@ -95,6 +95,19 @@ async def _put(query, text, keyboard=None):
                 return None
             log.info("a screen is sent anew: %s", exc.message)
     return await query.bot.send_message(query.from_user.id, text, reply_markup=keyboard)
+
+
+@router.errors()
+async def failed(event):
+    """Something has broken. Silence looks like a dead bot, and the button keeps spinning."""
+    update = event.update
+    log.error("update %s failed", update.update_id, exc_info=event.exception)
+    text = "Щось пішло не так. Спробуй, будь ласка, ще раз за хвилину."
+    with suppress(TelegramAPIError):
+        if update.callback_query:
+            await update.callback_query.answer(text, show_alert=True)
+        elif update.message:
+            await update.message.answer(text)
 
 
 def _count(conn, cfg, prefs):
