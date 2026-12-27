@@ -219,6 +219,8 @@ def upsert(conn, ad):
 
 
 MISS_LIMIT = 2
+# The link itself answered "removed", which is final for an aggregator copy
+DEAD = 1000
 
 
 def mark_missing(conn, collector, rooms, seen_ids):
@@ -238,11 +240,16 @@ def mark_missing(conn, collector, rooms, seen_ids):
     conn.execute("CREATE TEMP TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY)")
     conn.execute("DELETE FROM seen")
     conn.executemany("INSERT OR IGNORE INTO seen VALUES (?)", [(i,) for i in seen_ids])
-    conn.execute("UPDATE ads SET misses = 0 WHERE id IN (SELECT id FROM seen)")
+    # LUN keeps listing what the original site has removed, so a dead link stays
+    # dead there. On the site itself a listing really can be opened again.
+    revivable = DEAD if collector == "lun" else DEAD + 1
+    conn.execute("UPDATE ads SET misses = 0 WHERE id IN (SELECT id FROM seen) AND ifnull(misses, 0) < ?",
+                 (revivable,))
     scope = [f"{collector}:%", rooms]
     conn.execute(
         """UPDATE ads SET misses = ifnull(misses, 0) + 1
-           WHERE id LIKE ? AND rooms = ? AND id NOT IN (SELECT id FROM seen)""", scope)
+           WHERE id LIKE ? AND rooms = ? AND ifnull(misses, 0) < ?
+             AND id NOT IN (SELECT id FROM seen)""", [*scope, DEAD])
     return conn.execute(
         "SELECT count(*) FROM ads WHERE id LIKE ? AND rooms = ? AND misses = ?",
         [*scope, MISS_LIMIT]).fetchone()[0]
@@ -250,7 +257,7 @@ def mark_missing(conn, collector, rooms, seen_ids):
 
 def mark_gone(conn, ad_id):
     """Take a listing out of the lists at once, without waiting for two misses."""
-    conn.execute("UPDATE ads SET misses = ? WHERE id = ?", (MISS_LIMIT, ad_id))
+    conn.execute("UPDATE ads SET misses = ? WHERE id = ?", (DEAD, ad_id))
 
 
 def live_ads(conn):
