@@ -1,6 +1,8 @@
 """Everything that runs together: the bot, the web app and the collector."""
 import asyncio
+import concurrent.futures
 import logging
+import threading
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -17,8 +19,9 @@ log = logging.getLogger(__name__)
 COMMANDS = {"find": "Підбірка під твої фільтри", "saved": "Обране", "settings": "Фільтри й сповіщення",
             "pause": "Поставити на паузу або увімкнути", "help": "Як це працює", "delete": "Видалити мої дані"}
 
-
 RECONNECT = 10          # seconds between attempts to reach Telegram at the start
+# For each of the three things that may still be busy at a stop: Docker kills after ten seconds
+STOP_PATIENCE = 3
 
 
 def make_bot(token):
@@ -46,12 +49,30 @@ def _collect(cfg):
         conn.close()
 
 
+def _aside(work, *args):
+    """Run in a daemon thread. A pass takes minutes, and a thread of the common pool
+    is waited for at exit, so every stop ended with Docker killing the process.
+    A pass cut short is safe: SQLite drops what was not committed."""
+    future = concurrent.futures.Future()
+
+    def run():
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            future.set_result(work(*args))
+        except BaseException as exc:
+            future.set_exception(exc)
+
+    threading.Thread(target=run, name=work.__name__, daemon=True).start()
+    return asyncio.wrap_future(future)
+
+
 async def collector(bot, conn, cfg):
     """Collect, deliver, sleep. A failed pass is logged and the next one runs as usual."""
     while True:
         started = asyncio.get_running_loop().time()
         try:
-            await asyncio.to_thread(_collect, cfg)
+            await _aside(_collect, cfg)
         except Exception:
             log.exception("collection pass failed")
         try:
@@ -86,16 +107,20 @@ async def serve(cfg, collect=True):
     conn = store.connect()
     bot = make_bot(cfg["bot"]["token"])
     dp = make_dispatcher(conn, cfg)
-    runner = aioweb.AppRunner(web.build(conn, cfg), access_log=None)
+    runner = aioweb.AppRunner(web.build(conn, cfg), access_log=None, shutdown_timeout=STOP_PATIENCE)
     await runner.setup()
     await aioweb.TCPSite(runner, cfg["bot"]["host"], cfg["bot"]["port"]).start()
     log.info("web app on http://%s:%s", cfg["bot"]["host"], cfg["bot"]["port"])
     background = asyncio.create_task(collector(bot, conn, cfg)) if collect else None
     try:
         await introduce(bot, cfg)
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        # The session outlives the polling: a card may still be on its way
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(),
+                               tasks_shutdown_timeout=STOP_PATIENCE, close_bot_session=False)
     finally:
         if background:
             background.cancel()
+            await asyncio.wait([background], timeout=STOP_PATIENCE)
         await runner.cleanup()
+        await bot.session.close()
         conn.close()

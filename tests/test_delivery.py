@@ -2,6 +2,7 @@
 # ruff: noqa: F811
 import asyncio
 import socket
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -226,6 +227,25 @@ def service(env, cfg, monkeypatch):
     return run
 
 
+def test_a_stop_does_not_wait_for_the_end_of_a_pass(service, monkeypatch):
+    """A pass takes minutes, and Docker kills the process after ten seconds."""
+    began, may_end = threading.Event(), threading.Event()
+
+    def long_pass(conn, cfg):
+        began.set()
+        may_end.wait(5)
+
+    monkeypatch.setattr(app.pipeline, "run", long_pass)
+
+    async def until_it_has_begun():
+        while not began.is_set():
+            await asyncio.sleep(0.01)
+
+    service(until_it_has_begun)
+    assert not may_end.is_set() and any(t.name == "_collect" for t in threading.enumerate())
+    may_end.set()
+
+
 def test_a_start_without_a_connection_waits_for_it(service, env, monkeypatch):
     """The network may come up after the container, and the whole process used to die."""
     monkeypatch.setattr(app.pipeline, "run", lambda conn, cfg: None)
@@ -240,3 +260,22 @@ def test_a_start_without_a_connection_waits_for_it(service, env, monkeypatch):
 
     service(polling)
     assert polled and env.calls.count(SetMyCommands) == 2
+
+
+def test_a_failed_pass_is_not_the_last_one(env, conn, cfg, monkeypatch):
+    passes, pause = [], asyncio.sleep
+
+    def broken(conn, cfg):
+        passes.append(1)
+        raise RuntimeError("a site has changed")
+
+    async def soon(seconds):
+        if len(passes) == 3:
+            raise asyncio.CancelledError
+        await pause(0)
+
+    monkeypatch.setattr(app.pipeline, "run", broken)
+    monkeypatch.setattr(app.asyncio, "sleep", soon)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app.collector(env.bot, conn, cfg))
+    assert len(passes) == 3
