@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from flathunt import dedup, match, risk, store
+from flathunt import dedup, layout, match, risk, store
 from flathunt.prefs import Prefs
 
 from .conftest import base_ad, put
@@ -101,3 +101,14 @@ def test_a_flat_for_one_person_in_other_words(who, text, welcome):
     prefs = Prefs(rooms=[1], price_max=15000)
     prefs.set_household(who)
     assert (match.reject(base_ad(description=text), prefs) is None) == welcome
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Санвузол: роздільний (ванна 4 м², туалет 1 м²)", None),
+    ("Окрема кухня, роздільний санвузол", None),
+    ("Кімнати та санвузол роздільні", layout.YES),
+    ("Санвузол і кімнати роздільні", layout.YES),
+    ("Роздільні кімнати, санвузол суміжний", layout.YES),
+])
+def test_a_separate_toilet_does_not_make_separate_rooms(text, expected):
+    assert layout.status(base_ad(rooms=2, description=text)) == expected

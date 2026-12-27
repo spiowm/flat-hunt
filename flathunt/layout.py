@@ -34,9 +34,12 @@ import re
 SEPARATE_WORDS = ("роздільн", "ізольован", "двосторонн")
 JOINED_WORDS = ("суміжн", "прохідн", "смежн", "вагончик", "трамвайчик")
 # "Санвузол суміжний" is a bathroom with a toilet in it, "непрохідна територія"
-# a closed yard: two thirds of the flats found by these words were not walk-through
+# a closed yard: two thirds of the flats found by these words were not walk-through.
+# A separate toilet in the same way passed for separate rooms
 NOT_ROOMS = re.compile(
     r"\b(?:[сc]ан\w*вуз|с/[ву]|вигод|вбиральн|ванн|туалет|душ)\w*[^.;,\n•]{0,20}(?:суміжн|смежн)\w*"
+    r"|\b(?:[сc]ан\w*вуз|с/[ву])\w*[^.;,\n•]{0,20}роздільний|вигоди\W{1,3}роздільні"
+    r"|роздільний\s+(?:[сc]ан\w*вуз|с/[ву])\w*|роздільні\s+вигоди"
     r"|(?:суміжн|смежн)\w*[^.;,\n•]{0,12}?\b(?:[сc]ан\w*вуз|с/[ву]|вигод|ванн|туалет)\w*"
     r"|непрохідн\w*|(?:суміжн|смежн)\w*[\s-]*(?:ізольован|роздільн)\w*")
 # "Вільне планування" (open plan) is an empty shell without walls, not ready rooms
