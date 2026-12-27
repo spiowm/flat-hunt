@@ -1,6 +1,9 @@
-.env
-flats.db
-__pycache__/
-*.pyc
-.git/
-README.md
+# Only what the image is made of. A list of what to leave out missed the database,
+# the notes and the virtual environment
+*
+!pyproject.toml
+!uv.lock
+!config.yaml
+!flathunt
+**/__pycache__
+**/*.pyc
