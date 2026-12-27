@@ -515,6 +515,7 @@ def log_event(conn, chat_id, action, ad_id=None, **data):
 def prune_events(conn, keep_days=90):
     cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="seconds")
     conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
+    conn.execute("DELETE FROM runs WHERE ts < ?", (cutoff,))
     conn.commit()
 
 
