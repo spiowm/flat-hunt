@@ -32,6 +32,11 @@ def test_hash_survives_another_format_and_size(serve):
     assert all(photo.distance(hashes[0], h) <= photo.SAME for h in hashes)
 
 
+def test_only_the_formats_of_photos_are_opened(serve):
+    serve(picture(format="TIFF"))
+    assert photo.hash_url("http://x") is None
+
+
 def test_known_hash_does_not_change():
     """The hashes in the database must stay comparable after an update of Pillow."""
     image = Image.new("L", (9, 8))

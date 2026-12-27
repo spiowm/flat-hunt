@@ -49,7 +49,8 @@ def hash_url(url, timeout=20):
         # Nine by eight pixels are left of the picture anyway
         r = requests.get(url.replace("s=1000x1000", "s=200x200"), timeout=timeout)
         r.raise_for_status()
-        image = Image.open(io.BytesIO(r.content))       # reads only the header
+        # Reads only the header. The picture is a stranger's, and rare formats are where Pillow gets broken
+        image = Image.open(io.BytesIO(r.content), formats=("JPEG", "PNG", "WEBP"))
         return dhash(image) if image.width * image.height <= MAX_PIXELS else None
     except Exception:
         return None
