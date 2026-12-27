@@ -9,6 +9,7 @@ time depends on whose place it is measured to, so it is computed per user.
 """
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -155,17 +156,33 @@ def _house(text, at):
     return m.group("number") + (m.group("letter") or m.group("apart") or "").upper()
 
 
+def _same_street(a, b):
+    """"Зелена" and "Зеленій", "Пулюя" and "Івана Пулюя", but not "Городоцька" and "Городницька"."""
+    a, b = a.split()[-1], b.split()[-1]
+    return len(os.path.commonprefix((a, b))) >= 0.55 * max(len(a), len(b))
+
+
 def extract_street(title, description):
     """Return (name, house_number|None, confidence, kind)."""
-    text = _expand(f"{title} . {description or ''}")
+    text, seen, house = _expand(f"{title} . {description or ''}"), [], None
     for m in STREET_RE.finditer(text):
-        name = _street_name(m.group("name"))
-        if name:
-            # After "Пасічна Личаківська" the number belongs to the other street
-            own = m.group("name").lower().endswith(name.split()[-1].lower())
-            house = _house(text, m.end()) if own else None
-            return SHORTENED.get(name, name), house, "вул", kind_of(m.group("kind"))
-    return None, None, None, "вулиця"
+        found = _street_name(m.group("name"))
+        if not found:
+            continue
+        seen.append((found, kind_of(m.group("kind"))))
+        # After "Пасічна Личаківська" the number belongs to the other street
+        if m.group("name").lower().endswith(found.split()[-1].lower()):
+            house = _house(text, m.end())
+        if house:
+            break
+    if not seen:
+        return None, None, None, "вулиця"
+    # Agencies list the streets around in the title and give the address itself
+    # below, so a name with a number wins over the first one
+    name, kind = seen[-1] if house else seen[0]
+    name = max((n for n, _ in seen if _same_street(n, name)), key=lambda n: len(n.split()))
+    return SHORTENED.get(name, name), house, "вул", kind
+
 
 # Listings write the street in the locative case: "на Садовій",
 # "по Замарстинівській". The geocoder does not know these forms and returns
