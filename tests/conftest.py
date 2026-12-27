@@ -1,7 +1,7 @@
 import pytest
 import yaml
 
-from flathunt import settings, store
+from flathunt import lun, settings, store
 from flathunt.prefs import Prefs
 
 
@@ -12,6 +12,13 @@ def conn(tmp_path, monkeypatch):
     c = store.connect()
     yield c
     c.close()
+
+
+@pytest.fixture(autouse=True)
+def rates(monkeypatch):
+    """No test asks the bank for the rate."""
+    monkeypatch.setattr(lun, "_rates", {"uah": 1.0, "usd": 45.0, "eur": 50.0})
+    monkeypatch.setattr(lun, "_rates_until", float("inf"))
 
 
 @pytest.fixture()

@@ -51,6 +51,7 @@ def photo_rooms(card):
     return seen
 
 _rates = {"uah": 1.0}
+_rates_until = 0.0
 
 
 def _session():
@@ -59,8 +60,12 @@ def _session():
 
 def rates():
     """NBU exchange rates. Prices on LUN can be in dollars and euros."""
-    if len(_rates) > 1:
+    global _rates_until
+    if len(_rates) > 1 and time.monotonic() < _rates_until:
         return _rates
+    # The process runs for weeks, and the rate of the first day would slowly
+    # part the prices of LUN from those of the other sites
+    _rates_until = time.monotonic() + 12 * 3600
     try:
         data = http.get(NBU_RATES, impersonate="chrome", timeout=20).json()
         for row in data:
@@ -68,7 +73,8 @@ def rates():
             if code in ("usd", "eur"):
                 _rates[code] = float(row["rate"])
     except Exception:
-        # Without a rate, a rough estimate is better than losing the listing
+        # Without a rate, the last one or a rough estimate is better than losing the listing
+        _rates_until = time.monotonic() + 600
         _rates.setdefault("usd", 42.0)
         _rates.setdefault("eur", 46.0)
     return _rates
