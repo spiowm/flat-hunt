@@ -98,11 +98,32 @@ async def _show(target, step, flow, conn, cfg, user, prefs):
     await target.answer(text, reply_markup=screens.markup(rows))
 
 
+def _save(conn, cfg, user, prefs):
+    """New filters, without losing what was about to be sent under the old ones."""
+    store.save_prefs(conn, user["chat_id"], prefs)
+    if user["state"] == "active":
+        delivery.remember_backlog(conn, cfg, user["chat_id"], prefs, Prefs.loads(user["prefs"]))
+
+
+def _activate(conn, cfg, chat_id, prefs):
+    """Start sending: only what appears from now on, and only with filters to go by."""
+    if not prefs.ready:
+        return False
+    store.set_user(conn, chat_id, state="active", awaiting=None)
+    delivery.remember_backlog(conn, cfg, chat_id, prefs)
+    return True
+
+
+def _unanswered(prefs):
+    return "budget" if prefs.rooms else "rooms"
+
+
 @router.message(CommandStart())
 async def start(message, conn, cfg, user, prefs):
     store.log_event(conn, user["chat_id"], "start", again=user["state"] != "new")
     if user["state"] == "blocked":
-        store.set_user(conn, user["chat_id"], state="active" if prefs.ready else "new")
+        if not _activate(conn, cfg, user["chat_id"], prefs):
+            store.set_user(conn, user["chat_id"], state="new")
         user = store.get_user(conn, user["chat_id"])
     if prefs.ready and user["state"] != "new":
         await message.answer("Знову вітаю! Фільтри збережено.", reply_markup=screens.main_menu())
@@ -143,9 +164,13 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         came_back = isinstance(query.message, Message) and "Особливі умови" in (query.message.text or "")
         to = "place" if came_back else "extras"
 
+    if to in ("finish", "settings", "pause", "resume") and not prefs.ready:
+        # Buttons of an old message, after /delete for example
+        await query.answer("Спершу обери кімнати й бюджет")
+        return await _show(query, _unanswered(prefs), ONBOARDING, conn, cfg, user, prefs)
+    if to in ("finish", "resume"):
+        _activate(conn, cfg, chat_id, prefs)
     if to == "finish":
-        store.set_user(conn, chat_id, state="active", awaiting=None)
-        delivery.remember_backlog(conn, cfg, chat_id, prefs)
         found = _count(conn, cfg, prefs)
         store.log_event(conn, chat_id, "onboarded", found=found, **_shape(prefs))
         await query.message.edit_text(f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
@@ -162,9 +187,8 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         await query.answer()
         return await _page(query.message, "f", 0, conn, cfg, user, prefs, new=True)
     if to in ("pause", "resume"):
-        store.set_user(conn, chat_id, state="paused" if to == "pause" else "active")
-        if to == "resume":
-            delivery.remember_backlog(conn, cfg, chat_id, prefs)
+        if to == "pause":
+            store.set_user(conn, chat_id, state="paused")
         store.log_event(conn, chat_id, to)
         await query.answer("Сповіщення на паузі" if to == "pause" else "Сповіщення увімкнено")
         return await _show(query, "settings", EDITING, conn, cfg, store.get_user(conn, chat_id), prefs)
@@ -181,8 +205,6 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         return await query.answer()
     if to != "settings" and to not in screens.QUESTIONS:
         return await query.answer()
-    if to == "settings" and flow == EDITING and user["state"] == "active":
-        delivery.remember_backlog(conn, cfg, chat_id, prefs)
     await _show(query, to, flow, conn, cfg, user, prefs)
     await query.answer()
 
@@ -225,7 +247,7 @@ async def pick(query, callback_data, conn, cfg, user, prefs):
             prefs.schedule = value
         elif value == "quiet":
             prefs.quiet = not prefs.quiet
-    store.save_prefs(conn, user["chat_id"], prefs)
+    _save(conn, cfg, user, prefs)
     # The value itself is a button label, never something typed
     store.log_event(conn, user["chat_id"], "pick", step=step, value=value, flow=flow)
     await _show(query, show, flow, conn, cfg, user, prefs)
@@ -278,7 +300,7 @@ def parse_budget(text, dollar=1):
 
 
 async def _next_after(message, step, flow, conn, cfg, user, prefs):
-    store.save_prefs(conn, user["chat_id"], prefs)
+    _save(conn, cfg, user, prefs)
     await _show(message, step, flow, conn, cfg, user, prefs)
 
 
@@ -310,9 +332,14 @@ async def saved(message, conn, cfg, user, prefs):
 
 
 @router.message(Command("pause"))
-async def pause(message, conn, user):
+async def pause(message, conn, cfg, user, prefs):
+    if not prefs.ready:
+        return await _show(message, _unanswered(prefs), ONBOARDING, conn, cfg, user, prefs)
     paused = user["state"] == "paused"
-    store.set_user(conn, user["chat_id"], state="active" if paused else "paused")
+    if paused:
+        _activate(conn, cfg, user["chat_id"], prefs)
+    else:
+        store.set_user(conn, user["chat_id"], state="paused")
     store.log_event(conn, user["chat_id"], "resume" if paused else "pause")
     await message.answer("Сповіщення увімкнено." if paused else "Сповіщення на паузі. Увімкнути: /pause ще раз.")
 
@@ -483,6 +510,6 @@ async def kicked(event, conn, user):
 
 
 @router.my_chat_member(ChatMemberUpdatedFilter(member_status_changed=MEMBER))
-async def returned(event, conn, user, prefs):
-    if user["state"] == "blocked":
-        store.set_user(conn, user["chat_id"], state="active" if prefs.ready else "new")
+async def returned(event, conn, cfg, user, prefs):
+    if user["state"] == "blocked" and not _activate(conn, cfg, user["chat_id"], prefs):
+        store.set_user(conn, user["chat_id"], state="new")

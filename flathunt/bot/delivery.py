@@ -137,22 +137,36 @@ def fresh_for(conn, cfg, user, prefs):
             if ad["id"] not in seen and ad["id"] not in reacted and ad["score"] >= prefs.min_score]
 
 
-def remember_backlog(conn, cfg, chat_id, prefs):
+def remember_backlog(conn, cfg, chat_id, prefs, before=None):
     """After the filters change, what is on the market already is not news.
 
     It stays in the list on request, and only listings that appear from now on
-    are pushed. Otherwise a new budget would bring forty messages at once.
+    are pushed. Otherwise a new budget would bring forty messages at once. What
+    was due under the filters `before` and still fits is not lost: somebody who
+    changes a filter at six still gets the digest at seven.
     """
-    store.mark_sent(conn, chat_id, [ad["id"] for ad in matches(conn, cfg, prefs)], "backlog")
+    due = {ad["id"] for ad in matches(conn, cfg, before) if ad["score"] >= before.min_score} if before else set()
+    store.mark_sent(conn, chat_id, [ad["id"] for ad in matches(conn, cfg, prefs) if ad["id"] not in due], "backlog")
+
+
+def _unchanged(conn, user):
+    """Whether the person still wants what this round is about to send.
+
+    A round over everybody takes minutes, enough to pause, to change the
+    filters or to delete everything.
+    """
+    now = store.get_user(conn, user["chat_id"])
+    return now is not None and now["state"] == "active" and now["prefs"] == user["prefs"]
 
 
 async def _notify(bot, conn, cfg, user, prices):
     prefs, chat_id = Prefs.loads(user["prefs"]), user["chat_id"]
     daily = prefs.schedule == DAILY
-    if daily and not digest_due(user):
+    if not prefs.ready or (daily and not digest_due(user)) or (not daily and quiet_now(prefs)):
         return 0
-    if not daily and quiet_now(prefs):
-        return 0
+    if daily:
+        # Before sending: a failure halfway must not start the digest again
+        store.set_user(conn, chat_id, last_digest=store.now())
 
     found = fresh_for(conn, cfg, user, prefs)
     limit, sent = (DIGEST_SIZE if daily else PER_PASS), 0
@@ -165,6 +179,8 @@ async def _notify(bot, conn, cfg, user, prices):
         ad = dress(conn, cfg, store.get_ad(conn, ad["id"]), prefs)
         if match.reject(ad, prefs, ad["walk"]) or ad["score"] < prefs.min_score:
             continue
+        if not _unchanged(conn, user):
+            return sent
         await send_card(bot, chat_id, ad, prefs, prices)
         store.mark_sent(conn, chat_id, [ad["id"]], "push")
         store.log_event(conn, chat_id, "push", ad["id"], score=ad["score"])
@@ -175,8 +191,6 @@ async def _notify(bot, conn, cfg, user, prices):
         text = f"І ще {cards.flats(len(left))} під твої фільтри."
         await bot.send_message(chat_id, text, reply_markup=screens.markup(
             [[screens._button("Показати", screens.Go(to="find"))]]))
-    if daily:
-        store.set_user(conn, chat_id, last_digest=store.now())
     return sent
 
 
@@ -201,6 +215,12 @@ async def deliver(bot, conn, cfg):
     """One round over all active users. One person's failure never stops the rest."""
     prices, total = market_now(conn), 0
     for user in store.active_users(conn):
+        # Matching is all computation. Without a pause here the bot and the web
+        # app stood still for thirteen seconds on every pass with 200 people
+        await asyncio.sleep(0)
+        user = store.get_user(conn, user["chat_id"])
+        if user is None or user["state"] != "active":
+            continue
         try:
             total += await _notify(bot, conn, cfg, user, prices)
             await _favourites_news(bot, conn, user)

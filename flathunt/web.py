@@ -117,10 +117,11 @@ async def save(request):
     if not prefs.ready:
         raise ValueError("rooms and budget are required")
     store.save_prefs(conn, chat_id, prefs)
-    first = request[USER]["state"] == "new"
-    if request[USER]["state"] in ("new", "blocked"):
+    was = request[USER]["state"]
+    first = was == "new"
+    if was in ("new", "blocked"):
         store.set_user(conn, chat_id, state="active", awaiting=None)
-    delivery.remember_backlog(conn, cfg, chat_id, prefs)
+    delivery.remember_backlog(conn, cfg, chat_id, prefs, request[PREFS] if was == "active" else None)
     found = len(_shown(request, prefs))
     store.log_event(conn, chat_id, "onboarded" if first else "filters", found=found, app=True,
                     **handlers._shape(prefs))

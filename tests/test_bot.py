@@ -309,6 +309,42 @@ def test_a_budget_in_dollars_becomes_hryvnias(env, conn):
     assert (saved_prefs(conn).price_min, saved_prefs(conn).price_max) == (18000, 22500)
 
 
+# --------------------------------------------------------------------------
+# Nothing due is lost, and nothing old is sent as new
+# --------------------------------------------------------------------------
+
+def test_a_look_at_the_settings_does_not_cancel_the_digest(env, conn, cfg, monkeypatch):
+    ready(conn, schedule=DAILY)
+    monkeypatch.setattr(delivery, "digest_due", lambda user, now=None: True)
+
+    async def talk():
+        user = person(env)
+        flats(conn, 3)
+        await user.send("/settings")
+        await user.click(Go(to="alerts").pack())
+        await user.click(Go(to="settings").pack())
+        assert await delivery.deliver(env.bot, conn, cfg) == 3
+
+    asyncio.run(talk())
+
+
+def test_new_filters_keep_what_was_due_and_hide_what_was_there(env, conn, cfg):
+    ready(conn)
+
+    async def talk():
+        user = person(env)
+        put(conn, id="olx:due", street="Наукова, 7", url="https://x/due", misses=0, is_business=0)
+        for i in range(9):
+            put(conn, id=f"olx:{i}", rooms=2, price=9000 + i, url=f"https://x/{i}", misses=0, is_business=0)
+        await user.send("/settings")
+        await user.click(Go(to="rooms").pack())
+        await user.click(Pick(step="rooms", value="2", flow=EDITING).pack())
+        assert await delivery.deliver(env.bot, conn, cfg) == 1
+
+    asyncio.run(talk())
+    assert "Наукова" in last_text(env)
+
+
 def from_telegram(env, new, chat):
     """The bot has been thrown out of a chat, or let back in."""
     who, bot = User(id=1001, is_bot=False, first_name="Оля"), User(id=42, is_bot=True, first_name="Бот")
@@ -321,10 +357,95 @@ def from_telegram(env, new, chat):
 PRIVATE, GROUP = Chat(id=1001, type="private", first_name="Оля"), Chat(id=-500, type="group", title="Друзі")
 
 
+def test_coming_back_does_not_bring_a_pile_of_old_flats(env, conn, cfg):
+    ready(conn)
+
+    async def talk():
+        user = person(env)
+        await user.send("/pause")
+        flats(conn, 9)
+        await user.send("/pause")
+        assert await delivery.deliver(env.bot, conn, cfg) == 0
+        await from_telegram(env, "kicked", PRIVATE)
+        assert store.get_user(conn, 1001)["state"] == "blocked"
+        put(conn, id="olx:missed", price=9000, street="Наукова, 7", url="https://x/missed", misses=0)
+        await from_telegram(env, "member", PRIVATE)
+        assert store.get_user(conn, 1001)["state"] == "active"
+        assert await delivery.deliver(env.bot, conn, cfg) == 0
+
+    asyncio.run(talk())
+
+
 def test_a_group_that_removes_the_bot_does_not_silence_the_private_chat(env, conn):
     ready(conn)
     asyncio.run(from_telegram(env, "kicked", GROUP))
     assert store.get_user(conn, 1001)["state"] == "active"
+
+
+@pytest.mark.parametrize("way", ["pause twice", "old buttons", "a location instead of a budget"])
+def test_nobody_is_sent_flats_without_having_named_a_budget(env, conn, cfg, way):
+    """An empty filter fits everything, and such a person got the whole city."""
+    async def talk():
+        user = person(env)
+        if way == "pause twice":
+            await user.send("/start")
+            await user.send("/pause")
+            await user.send("/pause")
+        elif way == "old buttons":
+            ready(conn)
+            await user.send("/settings")
+            await user.send("/delete")
+            await user.click(Go(to="erase").pack())
+            await user.click(Go(to="pause").pack())
+        else:
+            await user.send("/start")
+            await user.click(Go(to="rooms", flow=ONBOARDING).pack())
+            await user.click(Pick(step="rooms", value="1", flow=ONBOARDING).pack())
+            await user.click(Go(to="budget", flow=ONBOARDING).pack())
+            await user.send(None, fields={"location": Location(latitude=49.8355, longitude=24.0149)})
+            await user.click(Go(to="extras", flow=ONBOARDING).pack())
+            await user.click(Go(to="finish", flow=ONBOARDING).pack())
+        assert store.get_user(conn, 1001)["state"] == "new"
+        store.set_user(conn, 1001, state="active")
+        flats(conn, 1, rooms=3, price=90000)
+        assert await delivery.deliver(env.bot, conn, cfg) == 0
+
+    asyncio.run(talk())
+
+
+def test_a_round_notices_who_left_in_the_middle_of_it(env, conn, cfg, monkeypatch):
+    ready(conn, 1001)
+    ready(conn, 1002)
+    flats(conn, 2)
+    real = delivery.send_card
+
+    async def leaves(bot, chat_id, *args, **kwargs):
+        store.forget_user(conn, 1002)
+        store.set_user(conn, 1001, state="paused")
+        return await real(bot, chat_id, *args, **kwargs)
+
+    monkeypatch.setattr(delivery, "send_card", leaves)
+    assert asyncio.run(delivery.deliver(env.bot, conn, cfg)) == 1
+    assert [m.chat_id for m in env.calls.all(SendMessage)] == [1001]
+    assert conn.execute("SELECT count(*) FROM deliveries WHERE chat_id = 1002").fetchone()[0] == 0
+
+
+def test_a_round_lets_the_bot_answer_in_between(env, conn, cfg):
+    for uid in range(5):
+        ready(conn, 2000 + uid)
+    turns = []
+
+    async def talk():
+        async def ticking():
+            while True:
+                turns.append(1)
+                await asyncio.sleep(0)
+        clock = asyncio.create_task(ticking())
+        await delivery.deliver(env.bot, conn, cfg)
+        clock.cancel()
+
+    asyncio.run(talk())
+    assert len(turns) >= 5
 
 
 def test_news_about_a_saved_flat_survives_a_broken_connection(env, conn, cfg, monkeypatch):

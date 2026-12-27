@@ -143,3 +143,11 @@ def test_page_and_its_files_are_never_served_from_an_old_cache(conn, cfg):
                 r = await client.get(path)
                 assert (r.status, r.headers["Cache-Control"]) == (200, "no-cache"), path
     asyncio.run(go())
+
+
+def test_saving_the_filters_does_not_cancel_what_was_due(ask, conn, cfg):
+    ask(("POST", "/api/prefs", FILTERS))
+    put(conn, id="olx:1")
+    ask(("POST", "/api/prefs", FILTERS | {"price_max": 16000}))
+    prefs = web.Prefs.loads(store.get_user(conn, 1001)["prefs"])
+    assert [ad["id"] for ad in delivery.fresh_for(conn, cfg, store.get_user(conn, 1001), prefs)] == ["olx:1"]
