@@ -163,8 +163,18 @@ def connect(path=None):
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
     conn.executescript(budget.SCHEMA)
+    _add_columns(conn)
     conn.commit()
     return conn
+
+
+def _add_columns(conn):
+    """Bring a table made by an older version up to the schema above."""
+    known = columns(conn)
+    table = SCHEMA.split("CREATE TABLE IF NOT EXISTS ads (")[1].split("\n);")[0]
+    for name, kind in re.findall(r"^    (\w+) +([A-Z]+)", table, re.MULTILINE):
+        if name not in known:
+            conn.execute(f"ALTER TABLE ads ADD COLUMN {name} {kind}")
 
 
 def columns(conn):
