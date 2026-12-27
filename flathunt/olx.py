@@ -156,5 +156,5 @@ def collect(rooms, cfg, conn=None, deep=False):
         offset += PAGE
         if not deep or not batch or offset >= total or offset > DEEPEST:
             # Several listings may move between pages while they are being read
-            return Found(list(ads.values()), complete=deep and len(ads) >= total * 0.95)
+            return Found(list(ads.values()), complete=deep and total > 0 and len(ads) >= total * 0.95)
         time.sleep(delay)

@@ -256,6 +256,20 @@ def mark_missing(conn, collector, rooms, seen_ids):
         [*scope, MISS_LIMIT]).fetchone()[0]
 
 
+def shrunk(conn, collector, rooms, count):
+    """Whether a list read to the end is far shorter than it recently was.
+
+    A site in trouble answers 200 with an empty page, which looks like the end
+    of the list. Two such crawls in a row took down 1,200 live listings and
+    told people that the flats they had saved were gone.
+    """
+    since = (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds")
+    last = conn.execute(
+        "SELECT fetched FROM runs WHERE source = ? AND note = ? AND ts > ? ORDER BY ts DESC LIMIT 1",
+        (collector, f"rooms={rooms} full", since)).fetchone()
+    return last is not None and last["fetched"] >= 20 and count < last["fetched"] * 0.75
+
+
 def forget_unseen(conn, collector, days):
     """Drop what has not been met for long in a source that is never read in full."""
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")

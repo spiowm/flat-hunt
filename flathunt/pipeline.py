@@ -99,6 +99,9 @@ def crawl(conn, cfg, only=None):
                 fresh = save(conn, found.ads, cfg)
                 # Absence proves something only after the whole list has been read.
                 # A shallow pass sees the first pages and would mark the rest as gone.
+                if found.complete and store.shrunk(conn, name, rooms, len(found.ads)):
+                    log.warning("%s/%s: only %d listings, not counted as the whole list", name, rooms, len(found.ads))
+                    found.complete = False
                 gone = store.mark_missing(conn, name, rooms, found.live) if found.complete else 0
                 conn.commit()
                 store.log_run(conn, name, len(found.ads), fresh, time.monotonic() - started,

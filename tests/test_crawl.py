@@ -52,6 +52,34 @@ def test_a_source_never_read_in_full_forgets_what_it_has_not_met(conn, passes):
     assert {r["id"] for r in store.live_ads(conn)} == {"x:2", "x:3", "x:4"}
 
 
+def test_an_empty_answer_does_not_take_down_a_whole_source(conn, passes, cfg, monkeypatch):
+    """A site in trouble answers 200 with an empty page, like the end of a list."""
+    class Whole(Site):
+        size = 40
+
+        def collect(self, rooms, cfg, conn, deep):
+            return Found([base_ad(id=f"x:{rooms}-{i}", rooms=rooms) for i in range(self.size)], complete=True)
+
+    site = Whole()
+    passes(1, x=site)
+    live = len(ROOMS) * 40
+    alive = "SELECT count(*) FROM ads WHERE ifnull(misses, 0) = 0"
+    assert conn.execute(alive).fetchone()[0] == live
+
+    monkeypatch.setattr(pipeline.budget, "due", lambda *args: True)
+    site.size = 3
+    pipeline.crawl(conn, cfg)
+    assert conn.execute(alive).fetchone()[0] == live
+    site.size = 35                                          # five listings have really gone
+    pipeline.crawl(conn, cfg)
+    assert conn.execute(alive).fetchone()[0] == len(ROOMS) * 35
+
+
+def test_a_page_without_the_total_is_not_the_whole_list(cfg, conn, monkeypatch):
+    monkeypatch.setattr(olx, "fetch", lambda *args: {"data": []})
+    assert not olx.collect(1, cfg, conn, deep=True).complete
+
+
 def test_an_outage_of_the_geocoder_is_not_a_missing_address(conn, cfg, monkeypatch):
     """The centre of the district used to be written, and stayed there for good."""
     store.geocache_put(conn, "Франківський район, Львів, Україна", 49.81, 24.0, "x")
