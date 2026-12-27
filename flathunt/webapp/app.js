@@ -214,6 +214,7 @@ function show(next) {
   if (route.view === 'filters' && next.view !== 'filters' && me.ready && !sameFilters()) {
     toast('Зміни у фільтрах не збережено', 'Зберегти', saveFilters);
   }
+  const from = route.view;
   route = next;
   document.body.dataset.view = next.view;
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== next.view;
@@ -221,9 +222,9 @@ function show(next) {
     if (tab.dataset.tab === next.view) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
-  enter[next.view]?.(next);
   const box = $(`#${next.view} .scroll`);
   if (box) box.scrollTop = next.view === 'ad' ? 0 : scrolled[next.view] ?? 0;
+  enter[next.view]?.(next, from);
   syncBack();
 }
 
@@ -451,6 +452,7 @@ class List {
     this.loading = this.done = false;
     this.shift = 0;
     this.box.replaceChildren();
+    this.root.closest('.scroll').scrollTop = 0;
     return this.load();
   }
 
@@ -567,7 +569,7 @@ function segment(name, options, current, pick) {
 }
 
 function buildFeed() {
-  const reload = (patch) => { Object.assign(feedQuery, patch); $('#feed .scroll').scrollTop = 0; lists.feed.refresh(); };
+  const reload = (patch) => { Object.assign(feedQuery, patch); lists.feed.refresh(); };
   const fresh = h('input', { type: 'checkbox', role: 'switch', id: 'only-new', onchange: () => { haptic(); reload({ tab: fresh.checked ? 'new' : 'all' }); } });
   $('#feed').append(h('div', { class: 'scroll' }, h('div', { class: 'page' },
     h('div', { class: 'head' }, icon('logo', 'logo'), h('h1', { id: 'total', 'aria-live': 'polite' }, 'Пошук'),
@@ -640,7 +642,11 @@ function buildSaved() {
     h('div', { class: 'head' }, h('h1', {}, 'Обране')),
     h('div', { class: 'tools' }, segment('Список', [['saved', 'Збережені'], ['hidden', 'Сховані']], 'saved', pick)), body)));
 }
-enter.saved = () => { const list = lists[buildSaved.shown]; if (list.stale) list.refresh(); };
+enter.saved = (_, from) => {
+  const list = lists[buildSaved.shown];
+  // Back from a listing the row stays as it was, with an empty heart that can be filled again
+  if (list.stale && !(from === 'ad' && list.rows)) list.refresh();
+};
 
 // ---------------------------------------------------------------- filters
 
@@ -894,7 +900,6 @@ async function saveFilters() {
     if (me.state !== 'paused') me.state = 'active';
     haptic('success');
     lists.feed.stale = lists.saved.stale = lists.hidden.stale = mapScreen.stale = true;
-    scrolled.feed = 0;
     syncForm();
     if (route.view === 'feed') lists.feed.refresh();
     else openTab('feed');
