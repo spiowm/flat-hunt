@@ -629,3 +629,8 @@ def test_a_price_that_rose_again_is_no_longer_a_discount(conn):
     conn.execute("INSERT INTO price_history VALUES ('olx:1', 16000, '2026-12-10T10:00:00+00:00')")
     store.refresh_market_signals(conn)
     assert store.get_ad(conn, "olx:1")["price_drop"] is None
+
+
+def test_a_flat_of_one_isolated_room_is_still_a_flat(cfg):
+    assert match.unfit(base_ad(description="Квартира складається з однієї ізольованої кімнати та кухні"), cfg) is None
+    assert match.unfit(base_ad(description="Оренда ізольованої кімнати 15 м² в квартирі"), cfg)
