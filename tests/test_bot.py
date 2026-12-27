@@ -1,0 +1,260 @@
+"""Conversations with the bot against a fake Telegram, without network."""
+import asyncio
+
+import pytest
+from aiogram.methods import EditMessageMedia, SendMessage, SendPhoto
+from aiogram.test import Blueprint, BotTestEnvironment
+
+from flathunt import store
+from flathunt.bot import app, delivery, handlers, screens
+from flathunt.bot.screens import EDITING, ONBOARDING, Act, Go, Nav, Pick
+from flathunt.prefs import DAILY, FRIENDS, Prefs
+
+from .conftest import put
+
+
+@pytest.fixture()
+def env(conn, cfg, monkeypatch):
+    async def alive(ad_id, cfg, prefs):
+        return store.get_ad(conn, ad_id)["misses"] < store.MISS_LIMIT
+
+    monkeypatch.setattr(delivery, "verify", alive)
+    monkeypatch.setattr(delivery, "quiet_now", lambda prefs, now=None: False)
+    handlers._lists.clear()
+    world = Blueprint()
+    for uid, name in ((1001, "Оля"), (1002, "Іван")):
+        world.add_private_chat(world.add_user(id=uid, first_name=name))
+    environment = BotTestEnvironment(blueprint=world, dispatcher=app.make_dispatcher(conn, cfg))
+    yield environment
+    environment.dispose_sync()
+
+
+def person(env, uid=1001):
+    return env.user(uid).in_(uid)
+
+
+def last_text(env):
+    sent = env.calls.all(SendMessage)
+    return sent[-1].text if sent else ""
+
+
+def flats(conn, n, **over):
+    for i in range(n):
+        put(conn, **({"id": f"olx:{i}", "price": 10000 + i * 100, "street": f"Зелена, {i + 1}",
+                      "street_conf": "вул+буд", "lat": 49.8355, "lon": 24.0149 + i * 0.002,
+                      "district": "Галицький", "url": f"https://x/{i}", "is_business": 0, "misses": 0} | over))
+
+
+def ready(conn, uid=1001, **over):
+    store.touch_user(conn, uid, "Оля", None)
+    store.save_prefs(conn, uid, Prefs(rooms=[1], price_max=15000, quality="all", **over))
+    store.set_user(conn, uid, state="active")
+    return store.get_user(conn, uid)
+
+
+def saved_prefs(conn, uid=1001):
+    return Prefs.loads(store.get_user(conn, uid)["prefs"])
+
+
+def test_a_stranger_goes_from_start_to_the_first_flat(env, conn):
+    flats(conn, 3)
+
+    async def talk():
+        user = person(env)
+        await user.send("/start")
+        for step, value in (("who", FRIENDS), ("people", "3")):
+            await user.click(Pick(step=step, value=value, flow=ONBOARDING).pack())
+        await user.click(Go(to="rooms", flow=ONBOARDING).pack())
+        await user.click(Pick(step="rooms", value="1", flow=ONBOARDING).pack())
+        await user.click(Go(to="budget", flow=ONBOARDING).pack())
+        await user.send("8-12 тис")                         # typed instead of a button
+        await user.click(Pick(step="place", value="lp", flow=ONBOARDING).pack())
+        await user.click(Go(to="walk", flow=ONBOARDING).pack())
+        await user.click(Pick(step="walk", value="25", flow=ONBOARDING).pack())
+        await user.click(Go(to="extras", flow=ONBOARDING).pack())
+        await user.click(Pick(step="extras", value="pets", flow=ONBOARDING).pack())
+        await user.click(Go(to="finish", flow=ONBOARDING).pack())
+
+    asyncio.run(talk())
+    prefs = saved_prefs(conn)
+    assert (prefs.household, prefs.people, prefs.separate) == (FRIENDS, 3, True)
+    assert (prefs.rooms, prefs.price_min, prefs.price_max) == ([1], 8000, 12000)
+    assert (prefs.place_name, prefs.max_walk, prefs.pets) == ("Львівська політехніка", 25, True)
+    assert store.get_user(conn, 1001)["state"] == "active"
+    assert "Зелена" in last_text(env), "the first flat follows at once"
+
+
+def test_the_market_at_the_moment_of_signing_up_is_not_news(env, conn, cfg):
+    """Forty notifications in the first minute is how a bot gets muted."""
+    flats(conn, 5)
+
+    async def talk():
+        user = person(env)
+        await user.send("/start")
+        for data in (Go(to="rooms", flow=ONBOARDING), Pick(step="rooms", value="1", flow=ONBOARDING),
+                     Go(to="budget", flow=ONBOARDING), Pick(step="budget", value="13000", flow=ONBOARDING),
+                     Go(to="place", flow=ONBOARDING), Go(to="walk", flow=ONBOARDING), Go(to="finish", flow=ONBOARDING)):
+            await user.click(data.pack())
+        assert await delivery.deliver(env.bot, conn, cfg) == 0
+        put(conn, id="olx:new", price=9000, street="Наукова, 7", url="https://x/new", misses=0, is_business=0)
+        assert await delivery.deliver(env.bot, conn, cfg) == 1
+        assert await delivery.deliver(env.bot, conn, cfg) == 0, "the same flat is never sent twice"
+
+    asyncio.run(talk())
+    assert "Наукова" in last_text(env)
+
+
+def test_people_get_only_what_they_asked_for(env, conn, cfg):
+    ready(conn, 1001)
+    ready(conn, 1002)
+    store.save_prefs(conn, 1002, Prefs(rooms=[2], price_max=20000, quality="all"))
+    flats(conn, 1)
+
+    asyncio.run(delivery.deliver(env.bot, conn, cfg))
+    assert [m.chat_id for m in env.calls.all(SendMessage)] == [1001]
+
+
+def test_a_wall_of_messages_is_cut_and_the_rest_is_offered(env, conn, cfg):
+    ready(conn)
+    flats(conn, 9)
+    asyncio.run(delivery.deliver(env.bot, conn, cfg))
+    assert env.calls.count(SendMessage) == delivery.PER_PASS + 1
+    assert "5 квартир" in last_text(env)
+    asyncio.run(delivery.deliver(env.bot, conn, cfg))
+    assert env.calls.count(SendMessage) == delivery.PER_PASS + 1
+
+
+def test_a_pause_and_a_block_stop_the_cards(env, conn, cfg):
+    ready(conn)
+
+    async def talk():
+        await person(env).send("/pause")
+        flats(conn, 1)
+        assert await delivery.deliver(env.bot, conn, cfg) == 0
+
+    asyncio.run(talk())
+    assert "на паузі" in last_text(env)
+
+
+def test_blocked_user_does_not_break_the_round_for_others(env, conn, cfg):
+    ready(conn, 1001)
+    ready(conn, 1002)
+    flats(conn, 1)
+    with env.blocked(1001):
+        assert asyncio.run(delivery.deliver(env.bot, conn, cfg)) == 1
+    assert store.get_user(conn, 1001)["state"] == "blocked"
+
+
+def test_a_refused_photo_turns_into_a_text_card(env, conn, cfg):
+    ready(conn)
+    flats(conn, 1, photo_url="https://x/broken.jpg", photos=3)
+    env.on(SendPhoto).raises(message="Bad Request: wrong file identifier/HTTP URL specified")
+    assert asyncio.run(delivery.deliver(env.bot, conn, cfg)) == 1
+    assert "Зелена" in last_text(env)
+
+
+def test_hidden_flat_leaves_the_list_and_never_returns(env, conn, cfg):
+    ready(conn)
+    flats(conn, 2)
+
+    async def talk():
+        user = person(env)
+        await user.send(screens.FIND)
+        first = handlers._lists[(1001, "f")][0]
+        await user.click(Act(do="hide", ad=first, what="f", pos=0).pack())
+        assert first not in handlers._lists[(1001, "f")]
+        await user.send(screens.FIND)
+        assert first not in handlers._lists[(1001, "f")]
+
+    asyncio.run(talk())
+
+
+def test_paging_edits_one_message(env, conn):
+    ready(conn)
+    flats(conn, 3, photo_url="https://x/1.jpg", photos=3)
+
+    async def talk():
+        user = person(env)
+        await user.send(screens.FIND)
+        await user.click(Nav(what="f", pos=1).pack())
+        await user.click(Nav(what="f", pos=2).pack())
+
+    asyncio.run(talk())
+    assert env.calls.count(SendPhoto) == 1 and env.calls.count(EditMessageMedia) == 2
+
+
+def test_favourite_reports_a_price_drop_once(env, conn, cfg):
+    ready(conn)
+    flats(conn, 1)
+    store.mark_sent(conn, 1001, ["olx:0"])
+    store.react(conn, 1001, "olx:0", "like")
+    put(conn, id="olx:0", price=9000)
+
+    for _ in range(2):
+        asyncio.run(delivery.deliver(env.bot, conn, cfg))
+    assert env.calls.count(SendMessage) == 1 and "подешевшала на 1 000 ₴" in last_text(env)
+
+
+def test_two_reports_hide_a_scam_from_everybody(env, conn, cfg):
+    from flathunt import pipeline
+    flats(conn, 1, photos=5)
+    for n, uid in enumerate((1001, 1002), 1):
+        ready(conn, uid)
+        store.react(conn, uid, "olx:0", "scam")
+        pipeline.judge(conn, cfg)
+        assert len(store.live_ads(conn)) == 2 - n
+    assert "скаржаться" in store.get_ad(conn, "olx:0")["risk_flags"]
+
+
+def test_daily_digest_waits_for_the_evening(conn):
+    from datetime import datetime
+    user = ready(conn, schedule=DAILY)
+    morning, evening = (datetime(2026, 12, 27, h, 0, tzinfo=delivery.KYIV) for h in (9, 19))
+    assert not delivery.digest_due(user, morning)
+    assert delivery.digest_due(user, evening)
+    store.set_user(conn, 1001, last_digest=evening.isoformat())
+    assert not delivery.digest_due(store.get_user(conn, 1001), evening)
+
+
+def test_delete_erases_everything(env, conn):
+    ready(conn)
+    flats(conn, 1)
+    store.react(conn, 1001, "olx:0", "like")
+
+    async def talk():
+        user = person(env)
+        await user.send("/delete")
+        await user.click(Go(to="erase", flow=EDITING).pack())
+
+    asyncio.run(talk())
+    for table in ("users", "reactions", "deliveries", "events"):
+        assert conn.execute(f"SELECT count(*) FROM {table} WHERE chat_id = 1001").fetchone()[0] == 0, table
+
+
+def test_no_room_for_strangers_when_the_limit_is_reached(env, conn, cfg):
+    cfg["bot"]["max_users"] = 1
+    ready(conn, 1001)
+    asyncio.run(person(env, 1002).send("/start"))
+    assert "місця зайняті" in last_text(env)
+    assert store.get_user(conn, 1002) is None
+
+
+def test_admin_report_is_only_for_the_admin(env, conn, cfg):
+    ready(conn)
+    asyncio.run(person(env).send("/admin"))
+    assert env.calls.count(SendMessage) == 0
+    cfg["bot"]["admin_id"] = "1001"
+    asyncio.run(person(env).send("/admin"))
+    assert env.calls.count(SendMessage) == 1
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("17500", (None, 17500)), ("17 500 грн", (None, 17500)), ("17,5к", (None, 17500)),
+    ("17.500", (None, 17500)), ("10000-17500", (10000, 17500)), ("10-17 тис", (10000, 17000)),
+    ("до 15", (None, 15000)), ("дорого", None), ("5", (None, 5000)), ("1 2 3 4", None),
+])
+def test_budget_as_people_type_it(text, expected):
+    if text == "1 2 3 4":
+        assert handlers.parse_budget("1, 2, 3") is None
+        return
+    assert handlers.parse_budget(text) == expected

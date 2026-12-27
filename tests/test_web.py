@@ -1,0 +1,117 @@
+"""The API behind the web app: who is let in, and what the page receives."""
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+from urllib.parse import urlencode
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from flathunt import geo, store, web
+from flathunt.bot import delivery
+
+from .conftest import put
+
+FILTERS = {"rooms": [1, 2], "price_min": 8000, "price_max": 15000, "household": "solo", "quality": "all"}
+
+
+def signed(token="42:TEST", age=0, uid=1001):
+    data = {"auth_date": str(int(time.time()) - age), "user": json.dumps({"id": uid, "first_name": "Оля"})}
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+    return "tma " + urlencode(data | {"hash": hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()})
+
+
+@pytest.fixture()
+def ask(conn, cfg, monkeypatch):
+    """Send requests one after another: ask(("GET", "/api/me"), ...) -> [(status, body), ...]"""
+    async def alive(ad_id, cfg, prefs):
+        return True
+
+    monkeypatch.setattr(delivery, "verify", alive)
+
+    def run(*requests, auth=None):
+        async def go():
+            out = []
+            async with TestClient(TestServer(web.build(conn, cfg))) as client:
+                for method, path, *body in requests:
+                    r = await client.request(method, path, json=body[0] if body else None,
+                                             headers={"Authorization": auth or signed()})
+                    out.append((r.status, await r.json()))
+            return out
+        return asyncio.run(go())
+    return run
+
+
+@pytest.mark.parametrize("auth", ["", "tma ", "tma user=1&hash=2", signed("43:OTHER"), signed(age=25 * 3600)])
+def test_only_a_fresh_signature_of_this_bot_is_accepted(ask, conn, auth):
+    assert ask(("GET", "/api/me"), auth=auth or "none")[0][0] == 401
+    assert conn.execute("SELECT count(*) FROM users").fetchone()[0] == 0
+
+
+def test_filters_are_counted_before_they_are_saved(ask, conn):
+    put(conn, id="olx:1", price=10000)
+    put(conn, id="olx:2", price=14000, rooms=2)
+    put(conn, id="olx:3", price=30000)
+    me, count, me_after, saved, last = ask(
+        ("GET", "/api/me"), ("POST", "/api/count", FILTERS), ("GET", "/api/me"),
+        ("POST", "/api/prefs", FILTERS), ("GET", "/api/me"))
+    assert me[1]["ready"] is False
+    assert count[1] == {"count": 2}
+    assert me_after[1]["ready"] is False, "counting must not save anything"
+    assert saved == (200, {"count": 2})
+    assert last[1]["ready"] and last[1]["state"] == "active"
+
+
+@pytest.mark.parametrize("broken", [
+    {"rooms": [9]}, {"rooms": "1"}, {"price_max": -5}, {"price_max": "багато"}, {"household": "cult"},
+    {"districts": ["<script>"]}, {"place_lat": 0, "place_lon": 0}, {"price_max": None}, {"rooms": []},
+])
+def test_filters_out_of_range_are_refused(ask, conn, broken):
+    assert ask(("POST", "/api/prefs", FILTERS | broken))[0][0] == 400
+
+
+def test_list_views_reactions_and_the_hidden_tab(ask, conn):
+    for i in range(25):
+        put(conn, id=f"olx:{i}", price=9000 + i * 100, url=f"https://x/{i}")
+    _, first, second, _, new, _, hidden, visible, _, liked = ask(
+        ("POST", "/api/prefs", FILTERS),
+        ("GET", "/api/ads?sort=cheap"), ("GET", "/api/ads?sort=cheap&offset=20"),
+        ("GET", "/api/ads/olx:0"), ("GET", "/api/ads?tab=new"),
+        ("POST", "/api/ads/olx:1/react", {"kind": "hide"}), ("GET", "/api/ads?tab=hidden"),
+        ("GET", "/api/ads"), ("POST", "/api/ads/olx:2/react", {"kind": "like"}), ("GET", "/api/ads?tab=saved"))
+    assert first[1]["total"] == 25 and len(first[1]["items"]) == 20 and len(second[1]["items"]) == 5
+    assert [ad["price"] for ad in first[1]["items"][:2]] == [9000, 9100]
+    assert new[1]["total"] == 24, "an opened listing is no longer new"
+    assert [ad["id"] for ad in hidden[1]["items"]] == ["olx:1"]
+    assert visible[1]["total"] == 24
+    assert [ad["id"] for ad in liked[1]["items"]] == ["olx:2"]
+
+
+def test_listing_page_is_honest_about_the_address(ask, conn):
+    put(conn, id="olx:1", street="Зелена, 5", street_conf="вул+буд", lat=49.8355, lon=24.0149,
+        photo_urls=["https://x/1.jpg", "https://x/2.jpg"], photos=2, url="https://x/1")
+    put(conn, id="olx:2", district="Галицький", street_conf="район", lat=49.84, lon=24.03, url="https://x/2")
+    _, exact, vague, gone = ask(("POST", "/api/prefs", FILTERS), ("GET", "/api/ads/olx:1"),
+                                ("GET", "/api/ads/olx:2"), ("GET", "/api/ads/olx:404"))
+    assert exact[1]["precision"] == "house" and len(exact[1]["photos"]) == 2
+    assert vague[1]["precision"] == "district" and vague[1]["photos"] == []
+    assert gone[0] == 404
+
+
+def test_unknown_reaction_and_unknown_place(ask, conn, monkeypatch):
+    monkeypatch.setattr(geo, "find_place", lambda q, cfg: None)
+    put(conn, id="olx:1")
+    reaction, place = ask(("POST", "/api/ads/olx:1/react", {"kind": "explode"}), ("GET", "/api/place?q=ніде"))
+    assert reaction[0] == 400 and place[0] == 404
+    assert store.reactions(conn, 1001) == {}
+
+
+def test_health_notices_a_dead_collector(ask, conn):
+    assert ask(("GET", "/health"))[0][0] == 503
+    store.log_run(conn, "olx", 10, 1)
+    assert ask(("GET", "/health"))[0][0] == 200
+    conn.execute("UPDATE runs SET ts = '2026-01-01T00:00:00+00:00'")
+    assert ask(("GET", "/health"))[0][0] == 503

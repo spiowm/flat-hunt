@@ -1,0 +1,220 @@
+"""The web app inside Telegram: a small JSON API and the static page.
+
+Every request carries the `initData` string that Telegram signs with the bot
+token, so there are no passwords or sessions of our own.
+"""
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from aiogram.utils.web_app import safe_parse_webapp_init_data
+from aiohttp import web
+
+from . import geo, market, store
+from .bot import cards, delivery, handlers, screens
+from .match import EXACT
+from .prefs import DISTRICTS, Prefs
+
+log = logging.getLogger(__name__)
+
+PAGE = Path(__file__).parent / "webapp"
+FRESH = timedelta(hours=24)          # a leaked initData must not work forever
+PER_REQUEST = 20
+STALE = timedelta(hours=1)
+
+CONN, CFG = web.AppKey("conn", object), web.AppKey("cfg", dict)
+USER, PREFS = web.RequestKey("user", object), web.RequestKey("prefs", Prefs)
+
+
+@web.middleware
+async def guard(request, handler):
+    """Check who is asking and turn failures into JSON."""
+    if not request.path.startswith("/api/"):
+        return await handler(request)
+    cfg, conn = request.app[CFG], request.app[CONN]
+    scheme, _, raw = request.headers.get("Authorization", "").partition(" ")
+    try:
+        if scheme != "tma":
+            raise ValueError("no init data")
+        init = safe_parse_webapp_init_data(cfg["bot"]["token"], raw)
+        if init.user is None or datetime.now(UTC) - init.auth_date > FRESH:
+            raise ValueError("stale init data")
+    except ValueError:
+        return web.json_response({"error": "unauthorized"}, status=401)
+    user = handlers.admit(conn, cfg, init.user)
+    if user is None:
+        return web.json_response({"error": "full"}, status=403)
+    request[USER], request[PREFS] = user, Prefs.loads(user["prefs"])
+    try:
+        return await handler(request)
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        log.info("bad request %s: %s", request.path, exc)
+        return web.json_response({"error": "bad request"}, status=400)
+
+
+def _brief(ad, prefs, medians, reacted, viewed):
+    """One listing as the page needs it. Wording comes from the same place as the chat card."""
+    pro, con = cards.reasons(ad, prefs, medians)
+    compared = market.versus(ad, medians)
+    exact = ad.get("street_conf") in EXACT
+    return {
+        "id": ad["id"], "url": ad["url"], "title": ad["title"],
+        "price": ad["price"], "cost": ad["cost"], "payers": prefs.payers,
+        "rooms": ad["rooms"], "area": ad["area"], "floor": ad["floor"], "total_floors": ad["total_floors"],
+        "address": ad["street"], "district": ad["district"],
+        "lat": ad["lat"], "lon": ad["lon"],
+        # house: the building itself, street: somewhere on it, district: only its centre
+        "precision": "house" if exact else "district" if ad.get("street_conf") == "район" else "street",
+        "walk": ad["walk"], "walk_exact": ad["walk_exact"],
+        "owner": not ad["is_business"], "phone": cards.phone_pretty(ad["phone"]),
+        "pro": pro, "con": con,
+        "risk": ad["risk_flags"] if ad.get("risk_level") in cards.RISK_TITLE else None,
+        "market": {"percent": compared[0], "local": compared[1]} if compared else None,
+        "photo": ad["photo_url"], "photos_count": ad["photos"] or 0,
+        "posted": cards.posted(ad["days_listed"]),
+        "sources": sorted({cards.SITES.get(s, s) for s in (ad["source_group"] or ad["source"]).split(",")}),
+        "liked": reacted.get(ad["id"]) == "like", "viewed": ad["id"] in viewed,
+        "gone": (ad["misses"] or 0) >= store.MISS_LIMIT,
+    }
+
+
+async def me(request):
+    conn, cfg, user, prefs = request.app[CONN], request.app[CFG], request[USER], request[PREFS]
+    store.log_event(conn, user["chat_id"], "app_open")
+    medians = delivery.table(conn)
+    return web.json_response({
+        "prefs": json.loads(prefs.dumps()), "ready": prefs.ready, "state": user["state"],
+        "count": len(delivery.matches(conn, cfg, prefs)),
+        "saved": len(store.favourites(conn, user["chat_id"])),
+        "districts": DISTRICTS,
+        "places": [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in screens.PLACES.values()],
+        "medians": {str(rooms): price for (rooms, district), price in medians.items() if district is None},
+    })
+
+
+async def count(request):
+    """How many flats fit filters that are not saved yet: the number on the button."""
+    prefs = Prefs.clean(await request.json())
+    return web.json_response({"count": len(delivery.matches(request.app[CONN], request.app[CFG], prefs))})
+
+
+async def save(request):
+    conn, cfg, chat_id = request.app[CONN], request.app[CFG], request[USER]["chat_id"]
+    prefs = Prefs.clean(await request.json())
+    if not prefs.ready:
+        raise ValueError("rooms and budget are required")
+    store.save_prefs(conn, chat_id, prefs)
+    first = request[USER]["state"] == "new"
+    if request[USER]["state"] in ("new", "blocked"):
+        store.set_user(conn, chat_id, state="active", awaiting=None)
+    delivery.remember_backlog(conn, cfg, chat_id, prefs)
+    found = len(delivery.matches(conn, cfg, prefs))
+    store.log_event(conn, chat_id, "onboarded" if first else "filters", found=found, app=True,
+                    **handlers._shape(prefs))
+    return web.json_response({"count": found})
+
+
+async def ads(request):
+    conn, cfg, chat_id, prefs = request.app[CONN], request.app[CFG], request[USER]["chat_id"], request[PREFS]
+    tab, offset = request.query.get("tab", "all"), max(0, int(request.query.get("offset", 0)))
+    reacted, viewed, medians = store.reactions(conn, chat_id), store.viewed_ids(conn, chat_id), delivery.table(conn)
+    if tab == "saved":
+        found = [delivery.dress(conn, cfg, row, prefs) for row in store.favourites(conn, chat_id)]
+    elif tab == "hidden":
+        found = [delivery.dress(conn, cfg, store.get_ad(conn, ad_id), prefs)
+                 for ad_id, kind in reacted.items() if kind == "hide"]
+    else:
+        found = [ad for ad in delivery.matches(conn, cfg, prefs) if reacted.get(ad["id"]) in (None, "like")]
+        if tab == "new":
+            found = [ad for ad in found if ad["id"] not in viewed]
+    if request.query.get("sort") == "cheap":
+        found.sort(key=lambda ad: ad["price"])
+    elif request.query.get("sort") == "fresh":
+        found.sort(key=lambda ad: ad["created_time"] or ad["first_seen"] or "", reverse=True)
+    # The map needs every point at once, the list is loaded as it is scrolled
+    part = found if request.query.get("all") else found[offset:offset + PER_REQUEST]
+    return web.json_response({"total": len(found),
+                              "items": [_brief(ad, prefs, medians, reacted, viewed) for ad in part]})
+
+
+async def ad_page(request):
+    conn, cfg, chat_id, prefs = request.app[CONN], request.app[CFG], request[USER]["chat_id"], request[PREFS]
+    ad_id = request.match_info["id"]
+    if store.get_ad(conn, ad_id) is None:
+        return web.json_response({"error": "gone"}, status=404)
+    alive = await delivery.verify(ad_id, cfg, prefs)
+    row = store.get_ad(conn, ad_id)
+    ad = delivery.dress(conn, cfg, row, prefs)
+    medians = delivery.table(conn)
+    store.mark_sent(conn, chat_id, [ad_id], "browse")
+    store.log_event(conn, chat_id, "view", ad_id)
+    full = _brief(ad, prefs, medians, store.reactions(conn, chat_id), {ad_id})
+    photos = json.loads(row["photo_urls"] or "[]") or ([row["photo_url"]] if row["photo_url"] else [])
+    compared = market.versus(ad, medians)
+    if compared:
+        key = (min(ad["rooms"], 4), ad["district"] if compared[1] else None)
+        full["market"]["median"] = medians[key]
+    return web.json_response(full | {
+        "gone": not alive, "description": row["description"], "photos": photos,
+        "renovation": row["renovation"], "utilities": row["utilities"], "commission": row["commission"],
+        "deposit": row["deposit"], "min_term": row["min_term"], "pets": row["pets"], "kids": row["kids"],
+        "backup_power": row["backup_power"], "seller_age": cards.age_words(row["user_created"]),
+        "route": cards.route_link(ad, prefs)})
+
+
+async def react(request):
+    conn, chat_id = request.app[CONN], request[USER]["chat_id"]
+    ad_id, kind = request.match_info["id"], (await request.json()).get("kind")
+    if kind not in (None, "like", "hide", "rented", "scam") or store.get_ad(conn, ad_id) is None:
+        raise ValueError("reaction")
+    store.react(conn, chat_id, ad_id, kind)
+    store.log_event(conn, chat_id, kind or "unreact", ad_id, where="app")
+    if kind == "rented":
+        await delivery.verify(ad_id, request.app[CFG], request[PREFS])
+    return web.json_response({"ok": True})
+
+
+async def place(request):
+    found = await asyncio.to_thread(geo.find_place, request.query["q"], request.app[CFG])
+    store.log_event(request.app[CONN], request[USER]["chat_id"], "place", how="app", found=bool(found))
+    if not found:
+        return web.json_response({"error": "not found"}, status=404)
+    return web.json_response({"name": found[0], "lat": found[1], "lon": found[2]})
+
+
+async def state(request):
+    value = (await request.json()).get("state")
+    if value not in ("active", "paused") or not request[PREFS].ready:
+        raise ValueError("state")
+    conn, chat_id = request.app[CONN], request[USER]["chat_id"]
+    if value == "active":
+        delivery.remember_backlog(conn, request.app[CFG], chat_id, request[PREFS])
+    store.set_user(conn, chat_id, state=value)
+    store.log_event(conn, chat_id, "resume" if value == "active" else "pause", where="app")
+    return web.json_response({"state": value})
+
+
+async def index(_):
+    return web.FileResponse(PAGE / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+async def health(request):
+    """For the container: the collector must have finished something recently."""
+    last = request.app[CONN].execute("SELECT max(ts) ts FROM runs").fetchone()["ts"]
+    fresh = last is not None and datetime.now(UTC) - datetime.fromisoformat(last) < STALE
+    return web.json_response({"last_run": last}, status=200 if fresh else 503)
+
+
+def build(conn, cfg):
+    app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
+    app[CONN], app[CFG] = conn, cfg
+    app.add_routes([
+        web.get("/", index), web.get("/health", health),
+        web.get("/api/me", me), web.post("/api/count", count), web.post("/api/prefs", save),
+        web.get("/api/ads", ads), web.get("/api/ads/{id}", ad_page), web.post("/api/ads/{id}/react", react),
+        web.get("/api/place", place), web.post("/api/state", state),
+        web.static("/static", PAGE),
+    ])
+    return app
