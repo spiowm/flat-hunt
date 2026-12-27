@@ -96,3 +96,15 @@ def test_a_copy_does_not_make_an_old_bait_new(conn, cfg):
     original_and_copy(conn, created_time="2024-01-01T00:00:00+02:00")
     pipeline.judge(conn, cfg)
     assert not store.live_ads(conn)
+
+
+def test_a_copy_goes_together_with_its_original(conn, cfg, monkeypatch):
+    original_and_copy(conn, created_time=store.now(), misses=store.MISS_LIMIT)
+    pipeline.judge(conn, cfg)
+    assert not store.live_ads(conn)
+
+    cfg["sources"] = {"lun": {}}
+    monkeypatch.setattr(pipeline, "SOURCES", {"lun": site(base_ad(**COPY), complete=True)})
+    pipeline.crawl(conn, cfg)
+    pipeline.judge(conn, cfg)
+    assert not store.live_ads(conn), "LUN goes on showing it, OLX does not"

@@ -144,7 +144,7 @@ def name_districts(conn):
 
 def share_accounts(conn):
     """Tell LUN copies of OLX listings what only the original knows: who posted
-    it and when.
+    it, when, and that it has been taken down.
 
     LUN does not give the seller's account, so a copy of a listing hidden for
     its two-day-old account was shown as an ordinary flat: 126 copies walked
@@ -152,7 +152,7 @@ def share_accounts(conn):
     met it, and thirty agency listings bumped for years came back as new ones.
     """
     originals = {store.norm_url(r["url"]): r for r in conn.execute(
-        "SELECT url, user_id, user_created, created_time FROM ads WHERE id LIKE 'olx:%'")}
+        "SELECT url, user_id, user_created, created_time, misses FROM ads WHERE id LIKE 'olx:%'")}
     for row in conn.execute("SELECT id, url FROM ads WHERE source = 'olx.ua'").fetchall():
         original = originals.get(store.norm_url(row["url"]))
         if not original:
@@ -161,6 +161,8 @@ def share_accounts(conn):
             """UPDATE ads SET user_id = ifnull(?, user_id), user_created = ifnull(?, user_created),
                               created_time = ifnull(?, created_time) WHERE id = ?""",
             (original["user_id"], original["user_created"], original["created_time"], row["id"]))
+        if (original["misses"] or 0) >= store.MISS_LIMIT:
+            store.mark_gone(conn, row["id"])       # for good, or LUN brings it back with every crawl
     conn.commit()
 
 
