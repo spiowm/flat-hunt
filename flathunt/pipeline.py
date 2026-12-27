@@ -220,7 +220,6 @@ def enrich(conn, cfg):
         log.info("model: %d descriptions wait for the next pass", len(wanted) - len(todo))
     if not todo:
         return 0
-    budget.charge(conn, llm.SERVICE, len(todo))
     done = llm.enrich(conn, cfg, todo)
 
     locate_pending(conn, cfg)              # the model may have found addresses

@@ -4,7 +4,7 @@ import json
 import pytest
 import requests
 
-from flathunt import llm, store
+from flathunt import budget, llm, store
 
 from .conftest import put
 
@@ -106,6 +106,12 @@ def test_an_outage_is_not_a_fault_of_the_text(conn, cfg, model, down):
     answers[:] = [said(GOOD)]
     assert llm.enrich(conn, cfg, ids) == 10
     assert state(conn) == {(1, 0)}
+
+
+def test_only_the_requests_that_were_made_are_charged(conn, cfg, model):
+    model[0].append(requests.Timeout())
+    llm.enrich(conn, cfg, ads(conn, 10))
+    assert budget.left_today(conn, llm.SERVICE, 400) == 400 - llm.PATIENCE
 
 
 def test_one_failure_does_not_stop_the_rest(conn, cfg, model):

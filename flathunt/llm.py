@@ -17,7 +17,7 @@ import re
 
 import requests
 
-from . import store
+from . import budget, store
 
 log = logging.getLogger(__name__)
 
@@ -264,6 +264,9 @@ def enrich(conn, cfg, ad_ids):
         if failures >= PATIENCE:
             log.warning("gemini does not answer, the rest waits for the next pass")
             break
+        # One by one: an outage used to take forty off the daily allowance on every
+        # pass, and after an hour and a half the model was silent for a day
+        budget.charge(conn, SERVICE)
         try:
             data = analyse(cfg, row["title"], row["description"], row["is_business"])
         except Unavailable as exc:
