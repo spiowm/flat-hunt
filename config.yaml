@@ -53,7 +53,6 @@ exclude_text:
   - нульовий цикл
   - 0 - цикл
   - квартира під ремонт
-  - потребує ремонту
 # People post dormitories and rooms in shared flats under "flats". Among rooms
 # the same words mean exactly what is being looked for
 exclude_from_flats:
