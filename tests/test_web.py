@@ -68,6 +68,7 @@ def test_filters_are_counted_before_they_are_saved(ask, conn):
 @pytest.mark.parametrize("broken", [
     {"rooms": [9]}, {"rooms": "1"}, {"price_max": -5}, {"price_max": "багато"}, {"household": "cult"},
     {"districts": ["<script>"]}, {"place_lat": 0, "place_lon": 0}, {"price_max": None}, {"rooms": []},
+    {"quality": []},
 ])
 def test_filters_out_of_range_are_refused(ask, conn, broken):
     assert ask(("POST", "/api/prefs", FILTERS | broken))[0][0] == 400
@@ -160,6 +161,28 @@ def post(conn, cfg, path, body, kind="application/json"):
             r = await client.post(path, data=body, headers={"Authorization": signed(), "Content-Type": kind})
             return r.status, await r.json()
     return asyncio.run(go())
+
+
+@pytest.mark.parametrize("path", ["/api/count", "/api/prefs", "/api/state", "/api/ads/olx:1/react"])
+@pytest.mark.parametrize(("body", "kind"), [
+    (b"[]", "application/json"), (b"5", "application/json"), (b"null", "application/json"),
+    (b"", "application/json"), (b'{"a": "\xff"}', "application/json"), (b"[" * 60_000, "application/json"),
+    (b"{}", "application/json; charset=nonsense"),
+])
+def test_body_that_is_not_an_object_is_a_bad_request(conn, cfg, path, body, kind):
+    assert post(conn, cfg, path, body, kind) == (400, {"error": "bad request"})
+
+
+def test_body_too_large_and_unknown_path_are_told_in_json(ask, conn, cfg):
+    assert post(conn, cfg, "/api/count", b" " * 70_000)[0] == 413
+    unknown, method = ask(("GET", "/api/nothing"), ("GET", "/api/prefs"))
+    assert unknown == (404, {"error": "not found"}) and method[0] == 405
+
+
+def test_failure_is_logged_and_told_in_json(ask, monkeypatch, caplog):
+    monkeypatch.setattr(delivery, "matches", lambda *_: {}["bug"])
+    assert ask(("GET", "/api/me"))[0] == (500, {"error": "server"})
+    assert "KeyError" in caplog.text, "a mistake of ours must not pass for a bad request"
 
 
 def test_refused_save_does_not_lock_the_database(ask, conn, cfg):

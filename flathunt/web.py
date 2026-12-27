@@ -28,14 +28,8 @@ CONN, CFG = web.AppKey("conn", object), web.AppKey("cfg", dict)
 USER, PREFS = web.RequestKey("user", object), web.RequestKey("prefs", Prefs)
 
 
-@web.middleware
-async def guard(request, handler):
-    """Check who is asking and turn failures into JSON."""
-    if not request.path.startswith("/api/"):
-        response = await handler(request)
-        # Telegram keeps the page for long, and an old page breaks against a new API
-        response.headers["Cache-Control"] = "no-cache"
-        return response
+def _enter(request):
+    """Find out who is asking. Returns a refusal, or None when the person may go on."""
     cfg, conn = request.app[CFG], request.app[CONN]
     scheme, _, raw = request.headers.get("Authorization", "").partition(" ")
     try:
@@ -50,15 +44,51 @@ async def guard(request, handler):
     if user is None:
         return web.json_response({"error": "full"}, status=403)
     request[USER], request[PREFS] = user, Prefs.loads(user["prefs"])
+    return None
+
+
+@web.middleware
+async def guard(request, handler):
+    """Check who is asking and turn failures into JSON."""
+    if not request.path.startswith("/api/"):
+        response = await handler(request)
+        # Telegram keeps the page for long, and an old page breaks against a new API
+        response.headers["Cache-Control"] = "no-cache"
+        return response
     try:
-        return await handler(request)
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
-        log.info("bad request %s: %s", request.path, exc)
-        # The connection is shared with the bot. A write that failed halfway leaves a
-        # transaction open, and after the next commit of the collector everybody gets
-        # "database is locked" until a restart
-        conn.rollback()
-        return web.json_response({"error": "bad request"}, status=400)
+        refusal = _enter(request)
+        return refusal if refusal is not None else await handler(request)
+    except web.HTTPException as exc:
+        return web.json_response({"error": exc.reason.lower()}, status=exc.status)
+    except ValueError as exc:
+        log.info("bad request %r: %s", request.path, exc)
+        status, error = 400, "bad request"
+    except Exception:
+        log.exception("%r failed", request.path)
+        status, error = 500, "server"
+    # The connection is shared with the bot. A write that failed halfway leaves a
+    # transaction open, and after the next commit of the collector everybody gets
+    # "database is locked" until a restart
+    request.app[CONN].rollback()
+    return web.json_response({"error": error}, status=status)
+
+
+async def _body(request):
+    """The JSON object sent by the page. Raises ValueError for anything else."""
+    try:
+        data = await request.json()
+    except (LookupError, RecursionError) as exc:       # an unknown charset, brackets without end
+        raise ValueError(type(exc).__name__) from exc
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    return data
+
+
+async def _filters(request):
+    try:
+        return Prefs.clean(await _body(request))
+    except TypeError as exc:                           # a list in place of a word
+        raise ValueError("filters") from exc
 
 
 def _brief(ad, prefs, prices, reacted, viewed):
@@ -111,13 +141,13 @@ async def me(request):
 
 async def count(request):
     """How many flats fit filters that are not saved yet: the number on the button."""
-    prefs = Prefs.clean(await request.json())
+    prefs = await _filters(request)
     return web.json_response({"count": len(_shown(request, prefs))})
 
 
 async def save(request):
     conn, cfg, chat_id = request.app[CONN], request.app[CFG], request[USER]["chat_id"]
-    prefs = Prefs.clean(await request.json())
+    prefs = await _filters(request)
     if not prefs.ready:
         raise ValueError("rooms and budget are required")
     store.save_prefs(conn, chat_id, prefs)
@@ -181,7 +211,7 @@ async def ad_page(request):
 
 async def react(request):
     conn, chat_id = request.app[CONN], request[USER]["chat_id"]
-    row, kind = store.current(conn, request.match_info["id"]), (await request.json()).get("kind")
+    row, kind = store.current(conn, request.match_info["id"]), (await _body(request)).get("kind")
     if kind not in (None, "like", "hide", "rented", "scam") or row is None:
         raise ValueError("reaction")
     ad_id = row["id"]
@@ -193,7 +223,7 @@ async def react(request):
 
 
 async def place(request):
-    found = await asyncio.to_thread(geo.find_place, request.query["q"], request.app[CFG])
+    found = await asyncio.to_thread(geo.find_place, request.query.get("q", ""), request.app[CFG])
     store.log_event(request.app[CONN], request[USER]["chat_id"], "place", how="app", found=bool(found))
     if not found:
         return web.json_response({"error": "not found"}, status=404)
@@ -201,7 +231,7 @@ async def place(request):
 
 
 async def state(request):
-    value = (await request.json()).get("state")
+    value = (await _body(request)).get("state")
     if value not in ("active", "paused") or not request[PREFS].ready:
         raise ValueError("state")
     conn, chat_id = request.app[CONN], request[USER]["chat_id"]
