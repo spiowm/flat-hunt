@@ -7,7 +7,7 @@ import pytest
 from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
 from aiogram.methods import SendMessage
 
-from flathunt import store
+from flathunt import geo, store
 from flathunt.bot import delivery
 from flathunt.prefs import DAILY
 
@@ -91,3 +91,17 @@ def test_the_digest_keeps_its_hour_when_the_clocks_change(env, conn, cfg, at, da
         flats(conn, n + 1)
         came += rounds(env, conn, cfg, 1)
     assert came == [0, 2, 0, 2]
+
+
+@pytest.mark.parametrize("routed,sent", [(None, 1), (39, 1), (41, 0)])
+def test_a_silent_router_does_not_hold_back_what_the_list_shows(env, conn, cfg, routed, sent):
+    """An estimate a little over the limit is forgiven in the list, and was never pushed:
+    at a limit of 40 minutes that was 44 flats out of 494, checked anew in every round."""
+    place = (49.8355, 24.0149)
+    ready(conn, place_name="Львівська політехніка", place_lat=place[0], place_lon=place[1], max_walk=40)
+    flats(conn, 1, lat=49.8355, lon=24.0500)
+    if routed:
+        store.geocache_put(conn, geo._route_key(49.8355, 24.0500, *place), routed, 3, "osrm")
+    else:
+        assert geo.estimate_walk(49.8355, 24.0500, *place) > 40
+    assert rounds(env, conn, cfg, 1) == [sent]

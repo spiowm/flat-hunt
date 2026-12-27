@@ -184,9 +184,11 @@ async def _notify(bot, conn, cfg, user, prices):
         ad = left.pop(0)
         if not await verify(ad["id"], cfg, prefs):
             continue
-        # The routed time replaces the estimate and may push the flat over the limit
+        # The routed time replaces the estimate and may push the flat over the limit.
+        # Without a route the list and the notifications forgive the estimate alike
         ad = dress(conn, cfg, store.get_ad(conn, ad["id"]), prefs)
-        if match.reject(ad, prefs, ad["walk"]) or ad["score"] < prefs.min_score:
+        routes = {ad["id"]: ad["walk"]} if ad["walk_exact"] else {}
+        if not match.rank([ad], prefs, cfg, routes) or ad["score"] < prefs.min_score:
             continue
         if not _unchanged(conn, user):
             return sent
