@@ -153,7 +153,11 @@ async function api(path, { body, stop = new AbortController() } = {}) {
   } finally { clearTimeout(timer); }
 }
 
+/** The address holds the launch data, but the script of Telegram that reads it did not come. */
+const torn = !tg && location.hash.includes('tgWebAppData=');
+
 function explain(error) {
+  if (error.status === 401 && torn) return ['Застосунок завантажився не повністю', 'Перевір інтернет і спробуй ще раз.'];
   if (error.status === 401) {
     return tg?.initData ? ['Сесія застаріла', 'Закрий застосунок і відкрий його з чату з ботом ще раз.']
       : ['Відкрий застосунок у Telegram', 'Він працює з чату з ботом, бо звідти бере твої фільтри.'];
@@ -168,7 +172,7 @@ const expired = (error) => error.status === 401 && Boolean(tg?.initData);
 
 function errorState(error, retry) {
   const [title, text] = explain(error);
-  const hopeless = error.status === 401 || error.status === 403;
+  const hopeless = (error.status === 401 && !torn) || error.status === 403;
   return h('div', { class: 'state', role: 'alert' }, h('h2', {}, title), h('p', { class: 'muted' }, text),
     expired(error) && button('Закрити застосунок', () => tg.close()),
     !hopeless && button('Спробувати ще раз', retry));
