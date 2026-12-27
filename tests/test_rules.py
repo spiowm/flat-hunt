@@ -175,3 +175,10 @@ def test_preferences_out_of_range_are_refused(data):
 def test_preferences_are_put_in_order():
     prefs = Prefs.clean({"rooms": [2, 1, 2], "price_min": 20000, "price_max": 9000, "max_walk": 30})
     assert (prefs.rooms, prefs.price_min, prefs.price_max, prefs.max_walk) == ([1, 2], 9000, 20000, None)
+
+
+def test_ranking_takes_rows_and_dicts_alike(conn, cfg):
+    put(conn, title="Квартира для сім’ї", description="Євроремонт", area=40.0)
+    rows, prefs = store.live_ads(conn), Prefs(rooms=[1], price_max=15000)
+    assert match.rank(rows, prefs, cfg) == match.rank([dict(r) for r in rows], prefs, cfg)
+    assert match.rank(rows, prefs, cfg)[0]["title"] == "Квартира для сім’ї"

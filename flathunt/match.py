@@ -52,7 +52,8 @@ EXACT = ("вул+буд", "модель+буд")
 
 
 def text_of(ad):
-    return re.sub("[’ʼ`]", "'", f"{ad.get('title') or ''} {ad.get('description') or ''}".lower())
+    text = f"{ad.get('title') or ''} {ad.get('description') or ''}".lower()
+    return text.replace("’", "'").replace("ʼ", "'").replace("`", "'")
 
 
 def _any(text, words):
@@ -289,6 +290,11 @@ def walk_estimate(ad, prefs):
     return geo.estimate_walk(ad["lat"], ad["lon"], prefs.place_lat, prefs.place_lon)
 
 
+def _copy(row):
+    """dict(row) looks every one of sixty columns up by name: half the time of a ranking went there."""
+    return dict(row) if isinstance(row, dict) else dict(zip(row.keys(), row, strict=True))
+
+
 def rank(ads, prefs, cfg, routes=None):
     """Listings that fit, best first, as dicts with `walk`, `score` and `cost` added.
 
@@ -296,7 +302,7 @@ def rank(ads, prefs, cfg, routes=None):
     """
     out = []
     for row in ads:
-        ad = dict(row)
+        ad = _copy(row)
         walk = (routes or {}).get(ad["id"])
         ad["walk_exact"] = walk is not None
         if walk is None:
