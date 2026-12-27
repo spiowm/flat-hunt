@@ -188,7 +188,7 @@ async def _notify(bot, conn, cfg, user, prices):
         await asyncio.sleep(PAUSE)
     if left and sent:
         store.mark_sent(conn, chat_id, [ad["id"] for ad in left], "backlog")
-        text = f"І ще {cards.flats(len(left))} під твої фільтри."
+        text = f"І ще {cards.flats(len(left), prefs.rooms)} під твої фільтри."
         await bot.send_message(chat_id, text, reply_markup=screens.markup(
             [[screens._button("Показати", screens.Go(to="find"))]]))
     return sent
@@ -200,13 +200,13 @@ async def _favourites_news(bot, conn, user):
     if quiet_now(prefs):
         return
     for ad in store.favourites(conn, chat_id):
-        name = cards.escape(ad["street"] or ad["title"] or "квартира")
+        name = cards.escape(ad["street"] or ad["title"] or cards.kind(ad))
         if (ad["misses"] or 0) >= store.MISS_LIMIT:
             await bot.send_message(chat_id, f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}.")
             store.react(conn, chat_id, ad["id"], "gone")        # after sending, so that a failure repeats it
         elif drop := store.drop_between(ad["saved_price"], ad["price"]):
             await bot.send_message(
-                chat_id, f"📉 Збережена квартира подешевшала на {cards.money(drop)}: "
+                chat_id, f"📉 Збережена {cards.kind(ad)} подешевшала на {cards.money(drop)}: "
                          f"<b>{name}</b>, тепер {cards.money(ad['price'])}.\n{ad['url']}")
             store.react(conn, chat_id, ad["id"], "like")        # remembers the new price
 

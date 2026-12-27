@@ -177,7 +177,7 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         found = _count(conn, cfg, prefs)
         store.log_event(conn, chat_id, "onboarded", found=found, **_shape(prefs))
         await query.message.edit_text(f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
-        text = (f"Уже є {cards.flats(found)}, ось найкращі. Про нові напишу, щойно з'являться."
+        text = (f"Уже є {cards.flats(found, prefs.rooms)}, ось найкращі. Про нові напишу, щойно з'являться."
                 if found else
                 "Зараз нічого не підходить. Напишу, щойно щось з'явиться. "
                 "Щоб побачити більше, підніми бюджет або збільш відстань у «Фільтрах».")
@@ -418,7 +418,7 @@ async def _page(message, what, pos, conn, cfg, user, prefs, new=False):
             break
         ids.pop(pos)
     if not ids:
-        text = ("Тут поки порожньо. Натисни «❤️ Зберегти» під квартирою, і вона з'явиться тут."
+        text = ("Тут поки порожньо. Натисни «❤️ Зберегти» під оголошенням, і воно з'явиться тут."
                 if what == "s" else
                 "Зараз нічого не підходить. Спробуй підняти бюджет або збільшити відстань у «Фільтрах».")
         return await message.answer(text)
@@ -520,7 +520,7 @@ async def act(query, callback_data, conn, cfg, user, prefs):
             if ad["id"] in ids:
                 ids.remove(ad["id"])
             return await _page(query.message, data.what, data.pos, conn, cfg, user, prefs)
-        text = f"🙈 Сховано: {cards.escape(ad['street'] or ad['title'] or 'квартира')}, {cards.money(ad['price'])}"
+        text = f"🙈 Сховано: {cards.escape(ad['street'] or ad['title'] or cards.kind(ad))}, {cards.money(ad['price'])}"
         edit = query.message.edit_caption if query.message.photo else query.message.edit_text
         await edit(**{"caption" if query.message.photo else "text": text},
                    reply_markup=screens.hidden_buttons(ad["id"]))

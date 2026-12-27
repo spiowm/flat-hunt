@@ -15,7 +15,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from ..prefs import COUPLE, DAILY, DISTRICTS, FAMILY, FRIENDS, INSTANT, SOLO
+from ..prefs import COUPLE, DAILY, DISTRICTS, FAMILY, FRIENDS, INSTANT, ROOM, SOLO
 from .cards import flats, map_link, money, plural, route_link
 
 FIND, SAVED, SETTINGS, HELP = "🔎 Підбірка", "❤️ Обране", "⚙️ Фільтри", "ℹ️ Допомога"
@@ -83,10 +83,11 @@ def _on(flag, text):
 # Words for the current answers
 # --------------------------------------------------------------------------
 
-def rooms_words(prefs):
-    if not prefs.rooms:
-        return "не обрано"
-    return ", ".join("4+" if r == 4 else str(r) for r in sorted(prefs.rooms))
+def rooms_line(prefs):
+    sizes = ", ".join("4+" if r == 4 else str(r) for r in sorted(prefs.rooms) if r != ROOM)
+    if ROOM not in prefs.rooms:
+        return f"🚪 Кімнат: <b>{sizes or 'не обрано'}</b>"
+    return f"🚪 Житло: <b>кімната{f' або квартира, кімнат: {sizes}' if sizes else ''}</b>"
 
 
 def budget_words(prefs):
@@ -122,7 +123,7 @@ def extras_words(prefs):
 def summary(prefs):
     return "\n".join((
         f"👥 Хто житиме: <b>{escape(who_words(prefs))}</b>",
-        f"🚪 Кімнат: <b>{rooms_words(prefs)}</b>",
+        rooms_line(prefs),
         f"💰 Бюджет: <b>{budget_words(prefs)}</b>",
         f"📍 Де: <b>{escape(place_words(prefs))}</b>",
         f"🗺 Райони: <b>{escape(', '.join(prefs.districts) or 'усі')}</b>",
@@ -134,7 +135,7 @@ def summary(prefs):
 # Questions
 # --------------------------------------------------------------------------
 
-def _frame(step, flow, title, hint, count):
+def _frame(prefs, step, flow, title, hint, count):
     """The progress in onboarding and the number of matches on every step.
 
     The number answers "is my filter too strict" before the person is left
@@ -147,7 +148,7 @@ def _frame(step, flow, title, hint, count):
     if hint:
         lines.append(hint)
     if count is not None:
-        lines += ["", f"Зараз підходить: <b>{flats(count)}</b>"]
+        lines += ["", f"Зараз підходить: <b>{flats(count, prefs.rooms)}</b>"]
     return "\n".join(lines)
 
 
@@ -177,43 +178,48 @@ def who(prefs, flow, count=None):
     hint = "Від цього залежить, які оголошення тобі підійдуть і як ділити ціну."
     if prefs.household == FRIENDS:
         hint += "\nСкільки вас буде? Обери число нижче."
-    return _frame("who", flow, "Хто житиме в квартирі?", hint, count), rows + _footer("who", flow)
+    return _frame(prefs, "who", flow, "Хто житиме?", hint, count), rows + _footer("who", flow)
 
 
 def rooms(prefs, flow, count=None):
-    buttons = [_button(_on(n in prefs.rooms, "4+" if n == 4 else str(n)),
-                       Pick(step="rooms", value=str(n), flow=flow)) for n in (1, 2, 3, 4)]
-    return (_frame("rooms", flow, "Скільки кімнат?", "Можна обрати кілька.", count if prefs.rooms else None),
-            [buttons, *_footer("rooms", flow, ready=bool(prefs.rooms))])
+    def pick(n, label):
+        return _button(_on(n in prefs.rooms, label), Pick(step="rooms", value=str(n), flow=flow))
+
+    hint = "Можна обрати кілька. «Кімната» це кімната в квартирі, де живе ще хтось, або в гуртожитку."
+    return (_frame(prefs, "rooms", flow, "Скільки кімнат?", hint, count if prefs.rooms else None),
+            [[pick(ROOM, "Кімната")], [pick(n, "4+" if n == 4 else str(n)) for n in (1, 2, 3, 4)],
+             *_footer("rooms", flow, ready=bool(prefs.rooms))])
 
 
-FALLBACK_RATE = {1: 20000, 2: 26000, 3: 32000, 4: 42000}
+FALLBACK_RATE = {ROOM: 6000, 1: 20000, 2: 26000, 3: 32000, 4: 42000}
 
 
 def budget_presets(prefs, table=None):
     """Six round sums around the current middle of the market, mostly below it."""
     rooms = max(prefs.rooms or [1])
     middle = (table or {}).get((rooms, None)) or FALLBACK_RATE[rooms]
-    return [round(middle * share / 1000) * 1000 for share in (0.5, 0.65, 0.8, 1, 1.2, 1.5)]
+    step = 500 if middle < 10000 else 1000          # for a room two thousands would be one button
+    return [round(middle * share / step) * step for share in (0.5, 0.65, 0.8, 1, 1.2, 1.5)]
 
 
 def going_rate(prefs, table):
     """What the chosen number of rooms costs now, so the budget is not a guess."""
     known = [(n, table[(n, None)]) for n in sorted(prefs.rooms) if (n, None) in table]
-    return ", ".join(f"{'4+' if n == 4 else n}-кімн. {money(price)}" for n, price in known)
+    return ", ".join(f"{'кімната' if n == ROOM else '4+-кімн.' if n == 4 else f'{n}-кімн.'} {money(price)}"
+                     for n, price in known)
 
 
 def budget(prefs, flow, count=None, table=None):
     buttons = [_button(_on(prefs.price_max == v and not prefs.price_min, f"до {money(v)}"),
                        Pick(step="budget", value=str(v), flow=flow)) for v in budget_presets(prefs, table)]
-    hint = ("За всю квартиру на місяць. Обери або напиши своє, наприклад "
+    hint = ("За всю квартиру або кімнату на місяць. Обери або напиши своє, наприклад "
             "<code>17500</code> чи <code>10000-17500</code>.")
     rate = going_rate(prefs, table or {})
     if rate:
         hint += f"\nСередина ринку зараз: {rate}."
     if prefs.price_max:
         hint += f"\nЗараз: <b>{budget_words(prefs)}</b>"
-    return (_frame("budget", flow, "Який бюджет?", hint, count if prefs.price_max else None),
+    return (_frame(prefs, "budget", flow, "Який бюджет?", hint, count if prefs.price_max else None),
             _rows(buttons, 2) + _footer("budget", flow, ready=prefs.price_max is not None))
 
 
@@ -236,7 +242,7 @@ def place(prefs, flow, count=None):
             "Обери, <b>напиши адресу</b> або надішли геопозицію (📎 → Геопозиція).")
     if prefs.has_place:
         hint += f"\nЗараз: <b>{escape(prefs.place_name)}</b>"
-    return _frame("place", flow, "Куди ходитимеш найчастіше?", hint, count), rows + _footer("place", flow)
+    return _frame(prefs, "place", flow, "Куди ходитимеш найчастіше?", hint, count), rows + _footer("place", flow)
 
 
 def walk(prefs, flow, count=None):
@@ -245,7 +251,7 @@ def walk(prefs, flow, count=None):
     rows = [buttons, [_button(_on(prefs.max_walk is None, "Без обмежень"),
                               Pick(step="walk", value="0", flow=flow))]]
     hint = f"Пішки до «{escape(prefs.place_name or '')}». 25 хв це приблизно 2 км."
-    return _frame("walk", flow, "Скільки готові йти?", hint, count), rows + _footer("walk", flow)
+    return _frame(prefs, "walk", flow, "Скільки готові йти?", hint, count), rows + _footer("walk", flow)
 
 
 def extras(prefs, flow, count=None):
@@ -253,7 +259,7 @@ def extras(prefs, flow, count=None):
                for key, label in EXTRAS if key != "separate" or max(prefs.rooms or [1]) > 1]
     hint = ("Познач, що важливо, або пропусти.\nЯкщо в оголошенні про це не сказано, "
             "картка все одно прийде з позначкою «запитай».")
-    return _frame("extras", flow, "Особливі умови?", hint, count), buttons + _footer("extras", flow)
+    return _frame(prefs, "extras", flow, "Особливі умови?", hint, count), buttons + _footer("extras", flow)
 
 
 def districts(prefs, flow, count=None):
@@ -261,7 +267,7 @@ def districts(prefs, flow, count=None):
                for d in DISTRICTS]
     rows = _rows(buttons, 2)
     rows.append([_button(_on(not prefs.districts, "Усі райони"), Pick(step="districts", value="all", flow=flow))])
-    return _frame("districts", EDITING, "Які райони?", "Можна обрати кілька.", count), rows + _footer("districts", EDITING)
+    return _frame(prefs, "districts", EDITING, "Які райони?", "Можна обрати кілька.", count), rows + _footer("districts", EDITING)
 
 
 def alerts(prefs, flow, count=None):
@@ -276,14 +282,14 @@ def alerts(prefs, flow, count=None):
          pick(DAILY, "🗓 Раз на день", prefs.schedule == DAILY)],
         [pick("quiet", "🌙 Тихо з 22 до 8", prefs.quiet)],
     ]
-    text = ("<b>Сповіщення про нові квартири</b>\n"
+    text = ("<b>Сповіщення про нові оголошення</b>\n"
             "«Хороші» відсіюють далекі, дорогі й сумнівні варіанти з тих, що підходять під фільтри. "
             "У «Підбірці» завжди видно всі.\n\n«Раз на день» приходить о 19:00.")
     return text, rows + _footer("alerts", EDITING)
 
 
 def settings(prefs, state, count):
-    text = f"<b>Твої фільтри</b>\n\n{summary(prefs)}\n\nЗараз підходить: <b>{flats(count)}</b>"
+    text = f"<b>Твої фільтри</b>\n\n{summary(prefs)}\n\nЗараз підходить: <b>{flats(count, prefs.rooms)}</b>"
     if state == "paused":
         text += "\n\n⏸ Сповіщення на паузі."
 
@@ -296,7 +302,7 @@ def settings(prefs, state, count):
             [go("🔔 Сповіщення", "alerts"),
              go("▶️ Увімкнути" if state == "paused" else "⏸ Пауза", "resume" if state == "paused" else "pause")],
             [go("🎉 Житло знайдено", "found")],
-            [go(f"Показати {flats(count)}", "find")] if count else []]
+            [go(f"Показати {flats(count, prefs.rooms)}", "find")] if count else []]
     if prefs.has_place:
         rows[1].append(go("🚶 Час", "walk"))
     return text, [r for r in rows if r]
@@ -357,6 +363,7 @@ def markup(rows):
 WELCOME = (
     "Привіт! Я шукаю оренду квартир у Львові: переглядаю OLX, ЛУН, DIM.RIA і Real Estate Lviv та надсилаю лише те, що тобі підходить.\n\n"
     "• одна квартира приходить один раз, навіть якщо її виклали п'ять агенцій\n"
+    "• шукаю й окремі кімнати, якщо ціла квартира не потрібна\n"
     "• показую повну вартість: з комуналкою й комісією\n"
     "• рахую дорогу до твоєї роботи чи навчання\n"
     "• попереджаю про ознаки шахрайства\n\n"

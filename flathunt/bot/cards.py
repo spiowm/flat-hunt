@@ -11,12 +11,12 @@ import re
 from datetime import UTC, datetime
 from html import escape
 
-from .. import layout, market
+from .. import layout, market, room
 from ..match import EXACT, payers_of
-from ..prefs import FAMILY
+from ..prefs import FAMILY, ROOM
 
 CAPTION_LIMIT = 1024
-ROOMS_WORD = {1: "1-кімнатна", 2: "2-кімнатна", 3: "3-кімнатна"}
+ROOMS_WORD = {ROOM: "Кімната", 1: "1-кімнатна", 2: "2-кімнатна", 3: "3-кімнатна"}
 SITES = {"olx": "OLX", "olx.ua": "OLX", "dimria": "DIM.RIA", "dom.ria.com": "DIM.RIA", "lun.ua": "ЛУН",
          "relviv": "Real Estate Lviv"}
 RISK_TITLE = {"high": "Схоже на шахрайство", "medium": "Обережно", "low": "Перевір"}
@@ -35,8 +35,17 @@ def plural(n, one, few, many):
     return f"{n} {many}"
 
 
-def flats(n):
-    return plural(n, "квартира", "квартири", "квартир")
+def kind(ad):
+    return "кімната" if ad["rooms"] == ROOM else "квартира"
+
+
+def flats(n, rooms=()):
+    """The count in the words of the filter: with a room in it not every result is a flat."""
+    if ROOM not in rooms:
+        return plural(n, "квартира", "квартири", "квартир")
+    if len(rooms) == 1:
+        return plural(n, "кімната", "кімнати", "кімнат")
+    return plural(n, "варіант", "варіанти", "варіантів")
 
 
 def age_words(iso):
@@ -108,7 +117,8 @@ def place_line(ad, prefs):
 
 def reasons(ad, prefs, prices=None):
     """(for, against): the few facts that decide whether to open the listing."""
-    pro, con = [], []
+    # A room is taken together with the people behind the wall, so they come first
+    pro, con = (room.pros(ad), room.cons(ad)) if ad.get("rooms") == ROOM else ([], [])
 
     compared = market.versus(ad, prices or market.Market())
     if compared:
@@ -120,7 +130,7 @@ def reasons(ad, prefs, prices=None):
             con.append(f"на {percent}% дорожче за схожі {where}")
 
     if ad.get("price_other"):
-        pro.append(f"в інших оголошеннях ця квартира до {money(ad['price_other'])}")
+        pro.append(f"в інших оголошеннях ця {kind(ad)} до {money(ad['price_other'])}")
     if ad.get("price_drop"):
         pro.append(f"ціна впала на {money(ad['price_drop'])}")
     if ad.get("commission") == "немає":
@@ -157,7 +167,7 @@ def reasons(ad, prefs, prices=None):
         missing = [w for w in ("кухні", "санвузла") if {"кухні": "кухня", "санвузла": "санвузол"}[w] not in shot]
         if missing:
             con.append("немає фото " + " і ".join(missing))
-    if ad.get("restrictions"):
+    if ad.get("restrictions") and ad["restrictions"] not in con:
         con.append(str(ad["restrictions"]))
     return pro, con
 
