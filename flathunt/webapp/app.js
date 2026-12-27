@@ -1108,7 +1108,9 @@ function drawAd(ad, full, failure = null) {
   const goneNote = full && ad.gone && h('div', { class: 'notice' }, icon('i-alert'), h('p', {}, 'Оголошення зняли. Найімовірніше, житло вже здали.'));
   const riskNote = ad.risk && !goneNote && h('div', { class: 'notice' }, icon('i-alert'), h('div', {}, h('p', {}, `${ad.risk_title}: ${ad.risk.replace(/\.$/, '')}.`), h('p', { class: 'muted small' }, 'Не переказуй гроші до огляду.')));
   const box = $('#ad .scroll');
-  const top = box && $('#ad').dataset.id === ad.id ? box.scrollTop : 0;
+  const same = box && $('#ad').dataset.id === ad.id;
+  const top = same ? box.scrollTop : 0;
+  const zoomed = same && $('#ad .gallery.full');
   $('#ad').dataset.id = ad.id;
   fillAd(
     scroller('Оголошення', backLink(), gallery(ad), h('div', { class: 'page ad' },
@@ -1128,6 +1130,7 @@ function drawAd(ad, full, failure = null) {
       ad.phone && h('a', { class: 'square', href: `tel:${ad.phone.replace(/[^+\d]/g, '')}`, 'aria-label': `Подзвонити ${ad.phone}` }, icon('i-phone')),
       https(ad.url) && button(`Відкрити на ${siteName(ad)}`, () => openLink(ad.url), 'btn main wide'))));
   if (top) $('#ad .scroll').scrollTop = top;
+  if (zoomed) $('#ad .gallery')?.classList.add('full');
 }
 
 // ---------------------------------------------------------------- maps: MapLibre with OpenFreeMap tiles
@@ -1484,6 +1487,7 @@ window.addEventListener('popstate', (event) => {
   // No state means that the address was changed by hand
   show(event.state?.view ? event.state : fromAddress());
 });
+document.addEventListener('keydown', ({ key }) => { if (key === 'Escape' && !sheet.open && $('.gallery.full')) goBack(); });
 nativeBack?.onClick(goBack);
 tg?.onEvent?.('themeChanged', onTheme);
 tg?.onEvent?.('fullscreenChanged', applyTheme);
