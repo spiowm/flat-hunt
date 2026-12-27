@@ -13,6 +13,7 @@ and compare neighbouring pixels along each row. It survives recompression
 and resizing, which is exactly what is needed.
 """
 import io
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -59,6 +60,9 @@ def distance(a, b):
 
 
 SAME = 6
+# Pictures of the others come from a CDN. This one serves them from the same
+# server that refuses requests in a row, so they are taken one by one
+SLOW, SLOW_PER_PASS, SLOW_DELAY = "relviv:", 20, 1.0
 
 
 def fill_missing(conn, limit=60):
@@ -68,9 +72,14 @@ def fill_missing(conn, limit=60):
            WHERE photo_hash IS NULL AND photo_url IS NOT NULL AND dup_of IS NULL
              AND unfit IS NULL AND ifnull(misses, 0) < 2 ORDER BY created_time DESC LIMIT ?""",
         (limit,)).fetchall()
+    slow = [r for r in rows if r["id"].startswith(SLOW)][:SLOW_PER_PASS]
+    rows = [r for r in rows if not r["id"].startswith(SLOW)]
     with ThreadPoolExecutor(6) as pool:
         hashes = list(pool.map(hash_url, [r["photo_url"] for r in rows]))
-    found = [(h, r["id"]) for h, r in zip(hashes, rows, strict=True) if h]
+    for row in slow:
+        hashes.append(hash_url(row["photo_url"]))
+        time.sleep(SLOW_DELAY)
+    found = [(h, r["id"]) for h, r in zip(hashes, rows + slow, strict=True) if h]
     conn.executemany("UPDATE ads SET photo_hash = ? WHERE id = ?", found)
     conn.commit()
     return len(found)

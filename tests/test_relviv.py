@@ -3,7 +3,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from flathunt import alive, lun, match, relviv
+from flathunt import alive, lun, match, photo, relviv
+
+from .conftest import put
 
 CFG = {"collector": {"delay": 0}}
 
@@ -147,3 +149,14 @@ def test_a_removed_listing_is_dead(monkeypatch, status):
 
     monkeypatch.setattr(alive.http, "get", lambda *a, **k: Response())
     assert alive.check(relviv.normalize(card())["url"]) is False
+
+
+def test_photos_are_taken_from_the_site_one_by_one(conn, monkeypatch):
+    waits = []
+    monkeypatch.setattr(photo, "hash_url", lambda url: "0" * 16)
+    monkeypatch.setattr(photo.time, "sleep", waits.append)
+    for n in range(photo.SLOW_PER_PASS + 5):
+        put(conn, id=f"relviv:{n}", photo_url="https://x/1.webp")
+    put(conn, id="olx:1", photo_url="https://y/1.jpg")
+    assert photo.fill_missing(conn, limit=100) == photo.SLOW_PER_PASS + 1
+    assert len(waits) == photo.SLOW_PER_PASS
