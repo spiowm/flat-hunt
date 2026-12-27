@@ -170,7 +170,8 @@ def _read(rooms, deep, delay, low=None, high=None):
             ad = normalize(raw)
             if city == LVIV["city_id"] and ad["rooms"] == rooms and raw.get("status") == "active":
                 ads[ad["id"]] = ad
-        total = max(total, (page.get("metadata") or {}).get("visible_total_count") or 0)
+        meta = page.get("metadata") or {}
+        total = max(total, meta.get("visible_total_count") or 0)
         if deep and offset == 0 and total > DEEPEST:
             prices = sorted(ad["price"] for ad in ads.values() if ad["price"])
             middle = prices[len(prices) // 2] if prices else None
@@ -181,7 +182,9 @@ def _read(rooms, deep, delay, low=None, high=None):
                     parts.append(_read(rooms, deep, delay, *band))
                 ads |= parts[0][0] | parts[1][0]
                 return ads, parts[0][1] and parts[1][1] and len(ads) >= total * 0.95
-        offset += PAGE
+        # A paid listing may take the place of an ordinary one. Such a page holds 49
+        # of them, and the site itself continues from 49, not from 50
+        offset += len((meta.get("source") or {}).get("organic") or ()) or PAGE
         if not deep or not batch or offset >= total or offset > DEEPEST:
             # Several listings may move between pages while they are being read
             return ads, deep and offset >= total and len(ads) >= total * 0.95 > 0

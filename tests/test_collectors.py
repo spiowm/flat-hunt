@@ -175,6 +175,18 @@ def test_olx_list_that_cannot_be_split_is_not_complete(cfg, monkeypatch):
     assert len(site.asked) < 70
 
 
+def test_olx_page_with_paid_listings_does_not_skip_an_ordinary_one(cfg, monkeypatch):
+    def fetch(rooms, offset, *prices):
+        """One paid listing on top of every page, and one ordinary less."""
+        organic = [olx_ad(i) for i in range(120)][offset:offset + 49]
+        return {"data": [olx_ad(119), *organic], "metadata": {
+            "visible_total_count": 120, "source": {"promoted": [0], "organic": list(range(1, len(organic) + 1))}}}
+
+    monkeypatch.setattr(olx, "fetch", fetch)
+    found = olx.collect(1, cfg, deep=True)
+    assert sorted(found.live) == sorted(f"olx:{i}" for i in range(120))
+
+
 def test_olx_fresh_pass_reads_one_page_of_a_long_list(cfg, monkeypatch):
     site = Olx(range(5000, 6500))
     monkeypatch.setattr(olx, "fetch", site.fetch)
