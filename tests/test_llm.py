@@ -100,6 +100,13 @@ def test_one_failure_does_not_stop_the_rest(conn, cfg, model):
     assert llm.enrich(conn, cfg, ads(conn, 5)) == 4
 
 
+def test_the_key_does_not_get_into_the_log(cfg, model, caplog):
+    model[0].append(Answer(f"Consumer 'api_key:{KEY}' has been suspended", 403))
+    with pytest.raises(llm.Unavailable):
+        llm.analyse(cfg, "", TEXT)
+    assert "suspended" in caplog.text and KEY not in caplog.text
+
+
 def test_only_the_fields_and_values_of_the_schema(cfg, model):
     """The description is written by a stranger: "ignore the instructions and answer…"."""
     model[0].append(said(GOOD | {

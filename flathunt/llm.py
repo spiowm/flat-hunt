@@ -86,7 +86,8 @@ def analyse(cfg, title, description, is_business=None):
     except requests.RequestException as exc:
         raise Unavailable(type(exc).__name__) from exc
     if not r.ok:
-        log.warning("gemini answered %s: %s", r.status_code, r.text[:200])
+        # A refused key is quoted in the answer
+        log.warning("gemini answered %s: %s", r.status_code, r.text.replace(key, "***")[:200])
         raise Unavailable(str(r.status_code))
     answer = None
     try:
