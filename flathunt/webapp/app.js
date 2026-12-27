@@ -154,10 +154,14 @@ function explain(error) {
   return ['Немає зв\'язку', 'Перевір інтернет і спробуй ще раз.'];
 }
 
+/** Only a new launch brings fresh data from Telegram. */
+const expired = (error) => error.status === 401 && Boolean(tg?.initData);
+
 function errorState(error, retry) {
   const [title, text] = explain(error);
   const hopeless = error.status === 401 || error.status === 403;
   return h('div', { class: 'state', role: 'alert' }, h('h2', {}, title), h('p', { class: 'muted' }, text),
+    expired(error) && button('Закрити застосунок', () => tg.close()),
     !hopeless && button('Спробувати ще раз', retry));
 }
 
@@ -176,6 +180,12 @@ function toast(text, action, run) {
   box.replaceChildren(h('span', {}, text), action ? button(action, () => { box.hidden = true; run(); }, '') : '');
   box.hidden = false;
   toastTimer = setTimeout(() => { box.hidden = true; }, action ? 6000 : 3000);
+}
+
+/** An action has not worked, and the page is as it was before it. */
+function fail(error) {
+  if (expired(error)) toast('Сесія застаріла. Закрий застосунок і відкрий ще раз.', 'Закрити', () => tg.close());
+  else toast(explain(error)[0]);
 }
 
 const sheet = $('#sheet');
@@ -360,7 +370,7 @@ async function toggleLike(ad) {
   setLiked(ad, liked);
   try { await react(ad.id, liked ? 'like' : null); } catch (error) {
     setLiked(ad, !liked);
-    toast(explain(error)[0]);
+    fail(error);
   }
 }
 
@@ -387,9 +397,9 @@ function dismiss(ad, kind, text) {
     if (route.view === 'map') mapScreen.open();
   };
   const sent = react(ad.id, kind);
-  sent.catch((error) => { restore(); toast(explain(error)[0]); });
+  sent.catch((error) => { restore(); fail(error); });
   toast(text, 'Повернути', async () => {
-    try { await sent; await react(ad.id, before); restore(); } catch (error) { toast(explain(error)[0]); }
+    try { await sent; await react(ad.id, before); restore(); } catch (error) { fail(error); }
   });
 }
 
@@ -553,7 +563,7 @@ const lists = {
         await react(ad.id, null);
         lists.hidden.remove(ad.id);
         lists.feed.stale = mapScreen.stale = true;
-      } catch (error) { event.target.disabled = false; toast(explain(error)[0]); }
+      } catch (error) { event.target.disabled = false; fail(error); }
     }, 'link')],
     empty: () => h('p', { class: 'state muted' }, 'Нічого не сховано.'),
   }),
@@ -806,7 +816,7 @@ function buildFilters() {
 
   const pause = toggle('Пауза, нічого не надсилати', () => me.state === 'paused', async (paused, input) => {
     input.disabled = true;
-    try { me.state = (await api('/state', { body: { state: paused ? 'paused' : 'active' } })).state; } catch (error) { toast(explain(error)[0]); }
+    try { me.state = (await api('/state', { body: { state: paused ? 'paused' : 'active' } })).state; } catch (error) { fail(error); }
     input.disabled = false;
     syncForm();
   });
@@ -903,7 +913,7 @@ async function saveFilters() {
     syncForm();
     if (route.view === 'feed') lists.feed.refresh();
     else openTab('feed');
-  } catch (error) { haptic('error'); toast(explain(error)[0]); }
+  } catch (error) { haptic('error'); fail(error); }
   el.disabled = false;
 }
 
