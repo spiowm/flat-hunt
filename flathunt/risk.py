@@ -23,7 +23,7 @@ REMOTE = ("не можу показати", "перебуваю за кордо�
 URGENCY = ("тільки сьогодні", "терміново здам", "перший хто", "залишилось кілька годин")
 
 
-CHEAP = "ціна нижча за ринок на 40%+"
+CHEAP = "ціна підозріло низька"
 # A daily rate, a typo or bait. Between 0.26 and 0.35 of the median there was
 # not a single listing, so the line is drawn there
 UNREAL = "ціна втричі нижча за ринок"

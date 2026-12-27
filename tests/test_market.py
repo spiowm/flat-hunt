@@ -121,7 +121,7 @@ def test_friends_split_the_cost_and_a_family_does_not(cfg):
     ad = base_ad(price=24000, rooms=3, commission="повна", utilities="окремо")
     whole = 24000 + 3000 + 2000
     assert match.real_cost(ad, cfg, Prefs(household=FAMILY, people=4).payers) == whole
-    assert match.real_cost(ad, cfg, Prefs(household=FRIENDS, people=3).payers) == round(whole / 3)
+    assert match.real_cost(ad, cfg, Prefs(household=FRIENDS, people=3).payers) == pytest.approx(whole / 3, abs=50)
 
 
 def test_estimate_filters_softer_than_a_route(cfg):

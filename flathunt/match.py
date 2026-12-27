@@ -148,7 +148,9 @@ def real_cost(ad, cfg, payers=1):
     elif commission == "половина" or (commission is None and ad.get("is_business")):
         # An agency that does not mention its fee: half a month is the usual one
         total += price / 24
-    return round(total / max(1, payers))
+    if total == price:
+        return round(total / max(1, payers))
+    return round(total / max(1, payers) / 100) * 100       # an estimate, and it should look like one
 
 
 def score(ad, prefs, cfg, walk=None):
