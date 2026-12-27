@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from flathunt import geo
+from flathunt import geo, store
 
 from .conftest import base_ad, put
 
@@ -303,3 +303,23 @@ def test_a_person_does_not_stand_behind_the_collector(cfg, monkeypatch):
     assert time.monotonic() - started < 0.2
     geo._throttle(cfg, "nominatim")
     assert time.monotonic() - started >= 0.8, "the pace of one server is still kept"
+
+
+# --------------------------------------------------------------------------
+# Walking routes
+# --------------------------------------------------------------------------
+
+def test_route_is_asked_in_the_order_of_the_router_and_cached(conn, cfg, monkeypatch):
+    asked = []
+    monkeypatch.setattr(geo.requests, "get", lambda url, **k: asked.append(url) or Answer({"routes": [{"distance": 1500}]}))
+    assert geo.walk_route(conn, 49.84, 24.03, 49.8355, 24.0149, cfg) == 20
+    assert "/24.03,49.84;24.0149,49.8355" in asked[0], "longitude first"
+    # Another flat in the same building
+    assert geo.walk_route(conn, 49.84001, 24.03001, 49.8355, 24.0149, cfg) == 20
+    assert geo.cached_walk(conn, 49.84, 24.03, 49.8355, 24.0149) == 20 and len(asked) == 1
+
+
+def test_a_silent_router_is_asked_again(conn, cfg, monkeypatch):
+    monkeypatch.setattr(geo.requests, "get", lambda *a, **k: Answer(ValueError("html")))
+    assert geo.walk_route(conn, 49.84, 24.03, 49.8355, 24.0149, cfg) is None
+    assert store.geocache_get(conn, geo._route_key(49.84, 24.03, 49.8355, 24.0149)) is None
