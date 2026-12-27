@@ -126,6 +126,25 @@ def undecline(name):
     return None
 
 
+class Unavailable(Exception):
+    """The geocoder did not answer. That says nothing about the address."""
+
+
+def _ask_nominatim(query, cfg):
+    _throttle(cfg)
+    try:
+        r = requests.get(
+            cfg["geo"]["nominatim_url"],
+            params={"format": "json", "limit": 1, "q": query},
+            headers={"User-Agent": _user_agent(cfg)},
+            timeout=20,
+        )
+        r.raise_for_status()
+        return r.json()
+    except Exception as exc:
+        raise Unavailable(type(exc).__name__) from exc
+
+
 def geocode(conn, name, house, cfg, kind="вулиця"):
     """Geocode a street via Nominatim, cached in the database."""
     query = f"{kind} {name}"
@@ -138,20 +157,7 @@ def geocode(conn, name, house, cfg, kind="вулиця"):
         lat, lon, _ = cached
         return (lat, lon) if lat is not None else None
 
-    _throttle(cfg)
-
-    try:
-        r = requests.get(
-            cfg["geo"]["nominatim_url"],
-            params={"format": "json", "limit": 1, "q": query},
-            headers={"User-Agent": _user_agent(cfg)},
-            timeout=20,
-        )
-        r.raise_for_status()
-        data = r.json()
-    except Exception:
-        return None
-
+    data = _ask_nominatim(query, cfg)
     if not data:
         store.geocache_put(conn, query, None, None, None)
         conn.commit()
@@ -308,15 +314,7 @@ def district_point(conn, district, cfg):
     if cached is not None:
         return (cached[0], cached[1]) if cached[0] is not None else None
 
-    _throttle(cfg)
-    try:
-        r = requests.get(cfg["geo"]["nominatim_url"],
-                         params={"format": "json", "limit": 1, "q": query},
-                         headers={"User-Agent": _user_agent(cfg)},
-                         timeout=20)
-        data = r.json() if r.ok else []
-    except Exception:
-        return None
+    data = _ask_nominatim(query, cfg)
     if not data:
         store.geocache_put(conn, query, None, None, None)
         conn.commit()

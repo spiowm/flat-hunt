@@ -16,6 +16,7 @@ SOURCES = {"olx": olx, "lun": lun, "dimria": dimria, "relviv": relviv}
 # Ledger entries, one per source: the last full crawl and the last reason to wait
 DEEP, PAUSE = "deep", "pause"
 REFUSED_HOURS = 0.5    # a site that answered nothing at all is left alone for a while
+GEOCODER_PATIENCE = 3  # failures in a row after which the addresses wait for the next pass
 
 
 def _known(conn):
@@ -60,12 +61,19 @@ def locate_pending(conn, cfg):
            WHERE lat IS NULL AND dup_of IS NULL AND unfit IS NULL AND ifnull(misses, 0) < ?
            ORDER BY created_time DESC""",
         (store.MISS_LIMIT,)).fetchall()
-    done = 0
+    done = failures = 0
     for row in rows:
-        if time.monotonic() > deadline:
+        if time.monotonic() > deadline or failures >= GEOCODER_PATIENCE:
             log.info("geocoding: %d addresses wait for the next pass", len(rows) - done)
             break
-        ad = geo.locate(conn, dict(row), cfg)
+        try:
+            ad = geo.locate(conn, dict(row), cfg)
+        except geo.Unavailable as exc:
+            # The point stays empty. The district centre written here used to be final
+            log.warning("geocoder failed: %s", exc)
+            failures += 1
+            continue
+        failures = 0
         conn.execute("UPDATE ads SET street = ?, street_conf = ?, lat = ?, lon = ? WHERE id = ?",
                      (ad["street"], ad["street_conf"], ad["lat"], ad["lon"], ad["id"]))
         conn.commit()

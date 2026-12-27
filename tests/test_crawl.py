@@ -1,11 +1,11 @@
 """How often a site is asked, and what happens when it refuses."""
 import pytest
 
-from flathunt import pipeline, store
+from flathunt import geo, olx, pipeline, store
 from flathunt.found import Found
 from flathunt.prefs import ROOMS
 
-from .conftest import base_ad
+from .conftest import base_ad, put
 
 
 class Site:
@@ -50,3 +50,31 @@ def test_a_source_never_read_in_full_forgets_what_it_has_not_met(conn, passes):
     conn.execute("UPDATE ads SET last_seen = '2020-01-01T00:00:00+00:00' WHERE id = 'x:1'")
     store.forget_unseen(conn, "x", 10)
     assert {r["id"] for r in store.live_ads(conn)} == {"x:2", "x:3", "x:4"}
+
+
+def test_an_outage_of_the_geocoder_is_not_a_missing_address(conn, cfg, monkeypatch):
+    """The centre of the district used to be written, and stayed there for good."""
+    store.geocache_put(conn, "Франківський район, Львів, Україна", 49.81, 24.0, "x")
+    for i in range(6):
+        put(conn, id=f"olx:{i}", title=f"Здам 1к вул. Наукова, {i + 1}", district="Франківський", misses=0)
+    asked = []
+
+    def down(*args, **kwargs):
+        asked.append(1)
+        raise OSError("timeout")
+
+    monkeypatch.setattr(geo.requests, "get", down)
+    pipeline.locate_pending(conn, cfg)
+    assert conn.execute("SELECT count(*) FROM ads WHERE lat IS NOT NULL").fetchone()[0] == 0
+    assert len(asked) == pipeline.GEOCODER_PATIENCE, "a server that is down is not asked about every address"
+
+    class Answer:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"lat": "49.8021", "lon": "24.0088", "display_name": "Наукова вулиця, Львів, Франківський район"}]
+
+    monkeypatch.setattr(geo.requests, "get", lambda *args, **kwargs: Answer())
+    pipeline.locate_pending(conn, cfg)
+    assert {r["lat"] for r in conn.execute("SELECT lat FROM ads")} == {49.8021}
