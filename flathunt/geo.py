@@ -213,6 +213,7 @@ class Unavailable(Exception):
 
 
 def _ask_nominatim(query, cfg):
+    """Answers as (lat, lon, display name)."""
     _throttle(cfg)
     try:
         r = requests.get(
@@ -222,7 +223,7 @@ def _ask_nominatim(query, cfg):
             timeout=20,
         )
         r.raise_for_status()
-        return r.json()
+        return [(float(i["lat"]), float(i["lon"]), i.get("display_name") or "") for i in r.json()]
     except Exception as exc:
         raise Unavailable(type(exc).__name__) from exc
 
@@ -245,13 +246,13 @@ def geocode(conn, name, house, cfg, kind="вулиця"):
         conn.commit()
         return None
 
-    lat, lon = float(data[0]["lat"]), float(data[0]["lon"])
-    if not in_lviv(lat, lon) or not _names_city(data[0].get("display_name")):
-        store.geocache_put(conn, query, None, None, "поза Львовом: " + data[0].get("display_name", ""))
+    lat, lon, display = data[0]
+    if not in_lviv(lat, lon) or not _names_city(display):
+        store.geocache_put(conn, query, None, None, "поза Львовом: " + display)
         conn.commit()
         return None
 
-    store.geocache_put(conn, query, lat, lon, data[0].get("display_name"))
+    store.geocache_put(conn, query, lat, lon, display)
     conn.commit()
     return (lat, lon)
 
@@ -402,8 +403,8 @@ def district_point(conn, district, cfg):
         store.geocache_put(conn, query, None, None, None)
         conn.commit()
         return None
-    lat, lon = float(data[0]["lat"]), float(data[0]["lon"])
-    store.geocache_put(conn, query, lat, lon, data[0].get("display_name"))
+    lat, lon, display = data[0]
+    store.geocache_put(conn, query, lat, lon, display)
     conn.commit()
     return (lat, lon)
 

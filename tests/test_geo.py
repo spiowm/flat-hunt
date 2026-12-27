@@ -5,6 +5,19 @@ import pytest
 from flathunt import geo
 
 
+class Answer:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        if isinstance(self.payload, Exception):
+            raise self.payload
+        return self.payload
+
+
 def street(title, description=""):
     return geo.extract_street(title, description)[:2]
 
@@ -90,3 +103,11 @@ def test_the_number_is_taken_from_a_later_mention():
 def test_kind_is_a_word_and_not_a_beginning(raw, kind):
     """"Плугова" was a square, and ten flats on it had no address."""
     assert geo.kind_of(raw) == kind
+
+
+@pytest.mark.parametrize("payload", [{"error": "busy"}, ValueError("not json"), [{"lat": "x", "lon": "y"}], None])
+def test_a_broken_answer_is_not_a_missing_street(conn, cfg, monkeypatch, payload):
+    monkeypatch.setattr(geo.requests, "get", lambda *a, **k: Answer(payload))
+    with pytest.raises(geo.Unavailable):
+        geo.geocode(conn, "Наукова", None, cfg)
+    assert conn.execute("SELECT count(*) FROM geocache").fetchone()[0] == 0
