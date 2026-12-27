@@ -1,5 +1,6 @@
 """The API behind the web app: who is let in, and what the page receives."""
 import asyncio
+import gzip
 import hashlib
 import hmac
 import json
@@ -214,6 +215,27 @@ def test_page_and_its_files_are_never_served_from_an_old_cache(conn, cfg):
             for path in ("/", "/static/app.js", "/static/app.css"):
                 r = await client.get(path)
                 assert (r.status, r.headers["Cache-Control"]) == (200, "no-cache"), path
+    asyncio.run(go())
+
+
+def test_long_answers_are_compressed_and_a_repeated_visit_stays_empty(conn, cfg):
+    for i in range(5):
+        put(conn, id=f"olx:{i}", ext_id=str(i), url=f"https://x/{i}")
+
+    async def go():
+        async with TestClient(TestServer(web.build(conn, cfg)), auto_decompress=False) as client:
+            who = {"Authorization": signed()}
+            await client.post("/api/prefs", json=FILTERS, headers=who)
+            for asks, encoding in (({"Accept-Encoding": "gzip"}, "gzip"), ({"Accept-Encoding": "identity"}, None)):
+                r = await client.get("/api/ads", headers=who | asks)
+                body = await r.read()
+                assert r.headers.get("Content-Encoding") == encoding
+                assert json.loads(gzip.decompress(body) if encoding else body)["total"] == 5
+            page = await client.get("/static/app.js", headers={"Accept-Encoding": "gzip"})
+            seen = {"Accept-Encoding": "gzip", "If-None-Match": page.headers["ETag"]}
+            for _ in range(2):           # stray bytes of the first answer would spoil the second
+                again = await client.get("/static/app.js", headers=seen)
+                assert (again.status, await again.read()) == (304, b"")
     asyncio.run(go())
 
 

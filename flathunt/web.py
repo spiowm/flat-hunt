@@ -76,6 +76,20 @@ def _enter(request):
 
 
 @web.middleware
+async def finish(request, handler):
+    """What every answer has in common, whoever made it."""
+    response = await handler(request)
+    # The flats of a wide filter are a megabyte for the map, and a tenth of that compressed.
+    # Files are left alone: aiohttp adds stray bytes to a compressed 304, which break the
+    # connection. It takes a ready `app.js.gz` instead, and the Dockerfile makes one
+    if (isinstance(response, web.Response) and len(response.body or b"") > 1000
+            and "gzip" in request.headers.get("Accept-Encoding", "")):
+        response.headers["Vary"] = "Accept-Encoding"
+        response.enable_compression(web.ContentCoding.gzip)
+    return response
+
+
+@web.middleware
 async def guard(request, handler):
     """Check who is asking and turn failures into JSON."""
     if not request.path.startswith("/api/"):
@@ -331,7 +345,7 @@ async def health(request):
 
 
 def build(conn, cfg):
-    app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
+    app = web.Application(middlewares=[finish, guard], client_max_size=64 * 1024)
     app[CONN], app[CFG] = conn, cfg
     app[PACE], app[CHECKED], app[OUTSIDE] = {}, {}, asyncio.Semaphore(THREADS)
     app.add_routes([
