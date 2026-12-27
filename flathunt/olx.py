@@ -5,6 +5,7 @@ it. One request brings fifty complete listings: the description, every
 parameter with a machine-readable key, all photos, and the date the seller's
 account was created, which is the cheapest fraud signal there is.
 """
+import html
 import logging
 import re
 import time
@@ -150,9 +151,9 @@ def normalize(ad):
     }
 
 
-def _plain(html):
-    text = re.sub(r"<br\s*/?>|</p>|</li>", "\n", html or "")
-    text = re.sub(r"<[^>]+>", "", text)
+def _plain(markup):
+    text = re.sub(r"<br\s*/?>|</p>|</li>", "\n", markup or "")
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))         # "45 м&#178;"
     text = re.sub(r"[ \t\r\u00a0]+", " ", text)
     return re.sub(r"\s*\n\s*", "\n", text).strip()
 

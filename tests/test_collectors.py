@@ -162,6 +162,11 @@ def olx_ad(ext_id, price=20000):
                        {"key": "number_of_rooms_string", "value": {"key": "odnokomnatnye"}}]}
 
 
+def test_olx_description_is_plain_text():
+    raw = olx_ad(1) | {"description": "<p>Площа 45&nbsp;м&#178;<br />Ціна &lt;20 тис. &amp; комунальні</p>\r\n<p>&#128205; Центр</p>"}
+    assert olx.normalize(raw)["description"] == "Площа 45 м²\nЦіна <20 тис. & комунальні\n📍 Центр"
+
+
 class Olx:
     """The search as it is: fifty listings a page and nothing beyond the offset of a thousand."""
 
