@@ -29,6 +29,8 @@ def save(conn, ads, cfg):
         # the model lives in the database, and without it `locate` would fall
         # back to the district centre and write worse precision over better.
         # A source with its own coordinates knows the address better than us.
+        if ad.get("coords_from_source") and not geo.in_lviv(ad["lat"], ad["lon"]):
+            ad.update(lat=None, lon=None, coords_from_source=False)      # a seller's typo
         prev = known.get(ad["id"])
         if prev is not None and not ad.get("coords_from_source"):
             ad.update({f: prev[f] for f in ("street", "street_conf", "lat", "lon")

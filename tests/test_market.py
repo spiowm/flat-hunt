@@ -82,6 +82,13 @@ def test_another_flag_never_lowers_the_risk(conn):
     assert store.get_ad(conn, "olx:1")["risk_level"] == "high"
 
 
+def test_point_outside_the_city_is_not_trusted(conn, cfg):
+    """DIM.RIA put a flat on Lychakivska thirty kilometres away from Lviv."""
+    pipeline.save(conn, [base_ad(street="Личаківська", lat=50.1051, lon=24.3454, coords_from_source=True)], cfg)
+    ad = store.get_ad(conn, "olx:1")
+    assert (ad["street"], ad["lat"]) == ("Личаківська", None)
+
+
 def test_neighbourhood_is_replaced_by_the_district_around_it(conn):
     assert dimria.normalize({"realty_id": 1, "district_name_uk": "Сихів"})["district"] is None
     for i in range(6):
