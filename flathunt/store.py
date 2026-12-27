@@ -267,7 +267,7 @@ def mark_seen(conn, collector, seen_ids):
     # LUN keeps listing what the original site has removed, so a dead link stays
     # dead there. On the site itself a listing really can be opened again.
     revivable = DEAD if collector == "lun" else DEAD + 1
-    conn.execute("UPDATE ads SET misses = 0 WHERE id IN (SELECT id FROM seen) AND ifnull(misses, 0) < ?",
+    conn.execute("UPDATE ads SET misses = 0 WHERE id IN (SELECT id FROM seen) AND misses > 0 AND misses < ?",
                  (revivable,))
 
 
@@ -285,14 +285,14 @@ def mark_missing(conn, collector, rooms, seen_ids):
     if not seen_ids:
         return 0
     mark_seen(conn, collector, seen_ids)
-    scope = [f"{collector}:%", rooms]
-    conn.execute(
+    # What is gone already is not counted further: that would rewrite everything
+    # ever collected on every crawl, and in four months reach the mark of a dead link
+    missed = conn.execute(
         """UPDATE ads SET misses = ifnull(misses, 0) + 1
            WHERE id LIKE ? AND rooms = ? AND ifnull(misses, 0) < ?
-             AND id NOT IN (SELECT id FROM seen)""", [*scope, DEAD])
-    return conn.execute(
-        "SELECT count(*) FROM ads WHERE id LIKE ? AND rooms = ? AND misses = ?",
-        [*scope, MISS_LIMIT]).fetchone()[0]
+             AND id NOT IN (SELECT id FROM seen) RETURNING misses""",
+        (f"{collector}:%", rooms, MISS_LIMIT)).fetchall()
+    return sum(row["misses"] == MISS_LIMIT for row in missed)
 
 
 def shrunk(conn, collector, rooms, count):

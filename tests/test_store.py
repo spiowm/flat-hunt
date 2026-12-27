@@ -3,6 +3,8 @@ import sqlite3
 
 from flathunt import pipeline, store
 
+from .conftest import put
+
 # The tables of the first version, as they are in a real database of November
 OLD = """
 CREATE TABLE ads (
@@ -35,3 +37,22 @@ def test_a_database_of_the_first_version_opens_and_works(tmp_path, cfg):
 
 def test_the_upgrade_adds_nothing_to_a_new_database(conn):
     assert store.columns(conn, "deliveries") == {"ad_id", "chat_id", "kind", "ts"}
+
+
+def test_a_listing_gone_for_months_is_not_a_dead_link(conn):
+    """Misses went on growing with every crawl, eight a day, and after four months
+    reached the mark of a dead link, which LUN can never bring back."""
+    put(conn, id="lun:1", source="rieltor.ua", misses=0)
+    put(conn, id="lun:2", source="rieltor.ua", misses=0)
+    gone = [store.mark_missing(conn, "lun", 1, ["lun:2"]) for _ in range(store.DEAD + 5)]
+    assert gone[:3] == [0, 1, 0], "it goes once"
+    store.mark_missing(conn, "lun", 1, ["lun:1", "lun:2"])
+    assert store.get_ad(conn, "lun:1")["misses"] == 0
+
+
+def test_a_crawl_does_not_rewrite_what_has_not_changed(conn):
+    put(conn, id="olx:1", misses=0)
+    put(conn, id="olx:2", misses=store.MISS_LIMIT)
+    before = conn.total_changes
+    store.mark_missing(conn, "olx", 1, ["olx:1"])
+    assert conn.total_changes - before == 1, "only the temporary list of what was seen"
