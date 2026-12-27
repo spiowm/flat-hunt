@@ -36,6 +36,10 @@ def test_a_database_of_the_first_version_opens_and_works(tmp_path, cfg):
     store.connect(path).close()
 
 
+def test_a_commit_does_not_wait_for_the_disk(conn):
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+
+
 def test_the_upgrade_adds_nothing_to_a_new_database(conn):
     assert store.columns(conn, "deliveries") == {"ad_id", "chat_id", "kind", "ts"}
 

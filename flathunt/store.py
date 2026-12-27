@@ -168,6 +168,10 @@ def connect(path=None):
     conn = sqlite3.connect(path or DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
+    # The default waits for the disk on every commit with the lock held. While a
+    # list of a thousand was being saved, the bot stood still for a second and a
+    # half. With WAL only a power cut can take the last commits, nothing breaks
+    conn.execute("PRAGMA synchronous = NORMAL")
     _add_columns(conn)
     conn.executescript(SCHEMA)
     conn.executescript(budget.SCHEMA)
