@@ -440,7 +440,10 @@ async def typed(message, conn, cfg, user, prefs):
     elif step == "place":
         with suppress(TelegramAPIError):
             await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
-        found = await asyncio.to_thread(geo.find_place, message.text, cfg)
+        try:
+            found = await asyncio.to_thread(geo.find_place, message.text, cfg)
+        except geo.Unavailable:
+            return await _no_lookup(message, flow, conn, cfg, user["chat_id"])
     else:
         store.log_event(conn, user["chat_id"], "unknown_text")
         return await message.answer("Користуйся кнопками внизу 👇", reply_markup=screens.main_menu())
@@ -467,6 +470,18 @@ async def typed(message, conn, cfg, user, prefs):
     with suppress(TelegramAPIError):            # only shows what has been found
         await message.answer_location(found[1], found[2])
     await _show(message, "walk", flow, conn, cfg, user, prefs)
+
+
+async def _no_lookup(message, flow, conn, cfg, chat_id):
+    """The address may well be right, so nothing is said against it, and it can be typed again."""
+    store.log_event(conn, chat_id, "place_unavailable")
+    user = store.get_user(conn, chat_id)
+    if user is None:
+        return
+    _, rows = _render("place", flow, conn, cfg, user, Prefs.loads(user["prefs"]))
+    await message.answer("Пошук адрес зараз не відповідає. Напиши адресу ще раз за хвилину, "
+                         "обери місце кнопкою або надішли геопозицію (📎 → Геопозиція).",
+                         reply_markup=screens.markup(rows))
 
 
 @router.message(F.voice | F.video_note | F.sticker | F.photo | F.video | F.document | F.audio | F.contact)

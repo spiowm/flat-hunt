@@ -369,6 +369,34 @@ def test_a_budget_in_dollars_becomes_hryvnias(env, conn):
     assert (saved_prefs(conn).price_min, saved_prefs(conn).price_max) == (18000, 22500)
 
 
+def test_an_address_can_be_typed_again_when_the_geocoder_is_down(env, conn, monkeypatch):
+    """No answer is not the answer "there is no such address"."""
+    ready(conn)
+    answers = [geo.Unavailable("ConnectTimeout"), ("Наукова, 7", 49.81, 24.0)]
+
+    def find(text, cfg):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(geo, "find_place", find)
+
+    async def talk():
+        user = person(env)
+        await user.send("/settings")
+        await user.click(Go(to="place").pack())
+        await user.send("Наукова 7")
+        said = env.calls.last(SendMessage)
+        assert "не відповідає" in said.text and "Не знаходжу" not in said.text
+        offered = [b.callback_data for row in said.reply_markup.inline_keyboard for b in row]
+        assert Pick(step="place", value="none", flow=EDITING).pack() in offered, "a place can be picked right there"
+        await user.send("Наукова 7")
+
+    asyncio.run(talk())
+    assert saved_prefs(conn).place_name == "Наукова, 7"
+
+
 def test_a_choice_made_while_an_address_is_looked_up_is_not_undone(env, conn, monkeypatch):
     ready(conn)
     looking = threading.Event()
