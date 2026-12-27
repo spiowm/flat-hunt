@@ -430,7 +430,14 @@ def active_users(conn):
 
 
 def forget_user(conn, chat_id):
-    """Erase a person completely, including their trail in the event log."""
+    """Erase a person completely, including their trail in the event log and the
+    walks to their place, unless somebody else goes to the same one."""
+    places = {row["chat_id"]: Prefs.loads(row["prefs"]) for row in conn.execute("SELECT chat_id, prefs FROM users")}
+    mine = places.pop(chat_id, None)
+    if mine and mine.has_place and not any(
+            (p.place_lat, p.place_lon) == (mine.place_lat, mine.place_lon) for p in places.values()):
+        conn.execute("DELETE FROM geocache WHERE q LIKE ?",
+                     (f"foot:%>{mine.place_lat:.4f},{mine.place_lon:.4f}",))
     for table in ("deliveries", "reactions", "events", "users"):
         conn.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
     conn.commit()

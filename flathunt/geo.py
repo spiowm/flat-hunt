@@ -268,7 +268,8 @@ def walk_route(conn, lat, lon, to_lat, to_lon, cfg):
         r.raise_for_status()
         routes = r.json().get("routes") or []
     except Exception as exc:
-        log.warning("router failed: %s", exc)
+        # The text of the error holds the address asked for, and in it the person's place
+        log.warning("router failed: %s", type(exc).__name__)
         return None
 
     if not routes:

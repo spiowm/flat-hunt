@@ -8,7 +8,7 @@ from aiogram import BaseMiddleware, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import KICKED, MEMBER, ChatMemberUpdatedFilter, Command, CommandStart
-from aiogram.types import CallbackQuery, InputMediaPhoto, Message
+from aiogram.types import CallbackQuery, ChatMemberUpdated, InputMediaPhoto, Message
 
 from .. import geo, lun, store
 from ..prefs import DAILY, INSTANT, QUALITY, Prefs
@@ -18,6 +18,8 @@ from .screens import EDITING, ONBOARDING, Act, Go, Nav, Pick
 log = logging.getLogger(__name__)
 router = Router()
 router.message.filter(F.chat.type == ChatType.PRIVATE)
+# Being thrown out of a group says nothing about the private chat
+router.my_chat_member.filter(F.chat.type == ChatType.PRIVATE)
 
 # The order of the list each person is paging through. Kept in memory: after a
 # restart it is simply computed again.
@@ -49,7 +51,11 @@ class People(BaseMiddleware):
         who = data.get("event_from_user")
         if who is None or who.is_bot:
             return None
-        user = admit(self.conn, self.cfg, who)
+        if isinstance(event, ChatMemberUpdated):
+            # Blocking the bot after /delete must not bring the person back
+            user = store.get_user(self.conn, who.id)
+        else:
+            user = admit(self.conn, self.cfg, who)
         if user is None:
             if isinstance(event, Message):
                 await event.answer("Поки що всі місця зайняті. Спробуй, будь ласка, пізніше.")

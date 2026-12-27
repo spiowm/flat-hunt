@@ -307,3 +307,42 @@ def test_a_budget_in_dollars_becomes_hryvnias(env, conn):
 
     asyncio.run(talk())
     assert (saved_prefs(conn).price_min, saved_prefs(conn).price_max) == (18000, 22500)
+
+
+def from_telegram(env, new, chat):
+    """The bot has been thrown out of a chat, or let back in."""
+    who, bot = User(id=1001, is_bot=False, first_name="Оля"), User(id=42, is_bot=True, first_name="Бот")
+    states = {"kicked": ChatMemberBanned(user=bot, until_date=0), "member": ChatMemberMember(user=bot)}
+    old = "member" if new == "kicked" else "kicked"
+    return env.dispatcher.feed_update(env.bot, Update(update_id=7, my_chat_member=ChatMemberUpdated(
+        chat=chat, from_user=who, date=0, old_chat_member=states[old], new_chat_member=states[new])))
+
+
+PRIVATE, GROUP = Chat(id=1001, type="private", first_name="Оля"), Chat(id=-500, type="group", title="Друзі")
+
+
+def test_a_group_that_removes_the_bot_does_not_silence_the_private_chat(env, conn):
+    ready(conn)
+    asyncio.run(from_telegram(env, "kicked", GROUP))
+    assert store.get_user(conn, 1001)["state"] == "active"
+
+
+# --------------------------------------------------------------------------
+# Leaving no trace, and buttons that keep working
+# --------------------------------------------------------------------------
+
+def test_delete_takes_the_walks_to_the_place_and_a_block_brings_nothing_back(env, conn):
+    ready(conn, 1001, place_name="моя точка", place_lat=49.81234, place_lon=24.05678)
+    ready(conn, 1002, place_name="Політехніка", place_lat=49.8355, place_lon=24.0149)
+    for place in ((49.81234, 24.05678), (49.8355, 24.0149)):
+        store.geocache_put(conn, geo._route_key(49.84, 24.03, *place), 20, 1.5, "osrm")
+
+    async def talk():
+        user = person(env)
+        await user.send("/delete")
+        await user.click(Go(to="erase").pack())
+        await from_telegram(env, "kicked", PRIVATE)
+
+    asyncio.run(talk())
+    assert store.get_user(conn, 1001) is None
+    assert [r["q"] for r in conn.execute("SELECT q FROM geocache")] == ["foot:49.8400,24.0300>49.8355,24.0149"]
