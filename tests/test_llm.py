@@ -4,7 +4,7 @@ import json
 import pytest
 import requests
 
-from flathunt import llm
+from flathunt import llm, store
 
 from .conftest import put
 
@@ -134,6 +134,25 @@ def test_only_the_fields_and_values_of_the_schema(cfg, model):
 def test_a_long_remark_is_cut(cfg, model):
     model[0].append(said(GOOD | {"red_flags": "дуже\n" * 500}))
     assert len(llm.analyse(cfg, "", TEXT)["red_flags"]) <= 120
+
+
+def test_facts_of_the_site_stay(conn, cfg, model):
+    model[0].append(said(GOOD))
+    put(conn, id="lun:1", title="x", description=TEXT, commission="повна", street="Зелена", street_kind="вулиця",
+        street_conf="район", lat=49.83, lon=24.02)
+    assert llm.enrich(conn, cfg, ["lun:1"]) == 1
+    row = store.get_ad(conn, "lun:1")
+    assert (row["commission"], row["street"], row["lat"], row["backup_power"]) == ("повна", "Зелена", 49.83, "є")
+
+
+def test_the_model_corrects_a_street_the_geocoder_does_not_know(conn, cfg, model):
+    model[0].append(said(GOOD))
+    put(conn, id="olx:1", title="x", description=TEXT, street="Чцпринки, 7", street_conf="район", lat=49.83, lon=24.02)
+    put(conn, id="olx:2", title="x", description=TEXT, street="Зелена", street_conf="вул", lat=49.81, lon=24.06)
+    assert llm.enrich(conn, cfg, ["olx:1", "olx:2"]) == 2
+    row = store.get_ad(conn, "olx:1")
+    assert (row["street"], row["street_conf"], row["lat"]) == ("Чупринки, 7", "модель+буд", None)
+    assert store.get_ad(conn, "olx:2")["street"] == "Зелена"
 
 
 @pytest.mark.parametrize("text,claim,kept", [

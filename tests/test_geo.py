@@ -208,6 +208,15 @@ def test_a_broken_answer_is_not_a_missing_street(conn, cfg, monkeypatch, payload
     assert conn.execute("SELECT count(*) FROM geocache").fetchone()[0] == 0
 
 
+def test_the_address_read_by_the_model_is_used(conn, cfg, nominatim):
+    """The regex finds the same typo again, so what the model corrected goes first."""
+    known, _ = nominatim
+    known["проспект Чорновола, Львів"] = [hit(49.855, 24.022, "проспект В'ячеслава Чорновола")]
+    ad = base_ad(title="вул. Чорнвола", street="проспект Чорновола", street_conf="модель")
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["street"], ad["street_conf"]) == (49.855, "Чорновола", "вул")
+
+
 # --------------------------------------------------------------------------
 # A place typed by a person
 # --------------------------------------------------------------------------

@@ -281,7 +281,9 @@ def enrich(conn, cfg, ad_ids):
             continue
         failures = 0
 
-        ad = {"id": ad_id, "street": row["street"]}
+        # A street the geocoder does not know is most often a typo, and the model corrects those
+        unknown = row["street_conf"] == "район" and not row["street_kind"]
+        ad = {"id": ad_id, "street": None if unknown else row["street"]}
         apply_to(ad, data)
         # A fact the site itself gave is never replaced by a guess from the text
         values = {f: ad[f] for f in ENRICHED if ad.get(f) is not None and row[f] is None}
