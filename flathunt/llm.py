@@ -168,7 +168,7 @@ def apply_to(ad, data):
     ad["kids"] = _clean(data.get("kids_allowed"))
 
     limits = []
-    if data.get("min_term_months", 0) >= 12:
+    if (data.get("min_term_months") or 0) >= 12:
         limits.append(f"мінімум {data['min_term_months']} міс.")
     if _clean(data.get("red_flags")):
         limits.append(data["red_flags"].strip())
