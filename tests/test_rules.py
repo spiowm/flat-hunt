@@ -182,3 +182,19 @@ def test_ranking_takes_rows_and_dicts_alike(conn, cfg):
     rows, prefs = store.live_ads(conn), Prefs(rooms=[1], price_max=15000)
     assert match.rank(rows, prefs, cfg) == match.rank([dict(r) for r in rows], prefs, cfg)
     assert match.rank(rows, prefs, cfg)[0]["title"] == "Квартира для сім’ї"
+
+
+@pytest.mark.parametrize("text, pets, kids", [
+    ("Ціна 600 $. Без домашніх тварин.", False, True),
+    ("Без дітей та домашніх тварин", False, False),
+    ("Орендарів без тварин і дітей", False, False),
+    ("Без дітей. Можна з песиками", True, False),
+    ("Без тварин, можна з дітьми від 6 років", False, True),
+    ("Без тваринок та малих дітей", False, True),
+    ("Без шкідливих звичок, можна з тваринами й дітьми", True, True),
+])
+def test_children_and_pets_refused_in_the_text(text, pets, kids):
+    owner, family = Prefs(rooms=[1], price_max=15000, pets=True), Prefs(rooms=[1], price_max=15000)
+    family.set_household("family")
+    ad = base_ad(description=text, pets=None, kids=None)
+    assert (match.reject(ad, owner) is None, match.reject(ad, family) is None) == (pets, kids)

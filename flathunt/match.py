@@ -38,6 +38,12 @@ COUPLE_OR_SOLO = ("пару 1-особу", "пару або 1 особу", "па
                   "розглядають пару", "тільки пара", "лише пара",
                   "пара без дітей", "для пари")
 
+# Said in the text while the field is empty or, now and then, says the opposite.
+# "Без малих дітей" is not here: the children of this person may be at school
+_PETS, _KIDS = r"(?:домашніх )?(?:тварин|улюблен)\w*", r"(?:дітей|діток)\b"
+NO_PETS = re.compile(rf"\bбез (?:{_KIDS},? (?:(?:та|і|й) )?(?:без )?)?{_PETS}")
+NO_KIDS = re.compile(rf"\bбез (?:{_PETS},? (?:(?:та|і|й) )?(?:без )?)?{_KIDS}")
+
 # "Для однієї особи або пари" is not a refusal to a couple. The same sentence
 # is searched, since "пара" elsewhere may be about anything
 INVITED = {
@@ -147,9 +153,9 @@ def reject(ad, prefs, walk=None):
         return "agency"
     if prefs.no_fee and ad.get("commission") in ("повна", "половина"):
         return "agency fee"
-    if prefs.pets and ad.get("pets") == "ні":
+    if prefs.pets and (ad.get("pets") == "ні" or NO_PETS.search(text_of(ad))):
         return "no pets"
-    if prefs.household == FAMILY and ad.get("kids") == "ні":
+    if prefs.household == FAMILY and (ad.get("kids") == "ні" or NO_KIDS.search(text_of(ad))):
         return "no kids"
     if prefs.power and ad.get("backup_power") == "немає":
         return "no backup power"
