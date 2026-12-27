@@ -222,6 +222,8 @@ def score(ad, prefs, cfg, walk=None):
             pts -= penalty
 
     pts -= {"high": 20, "medium": 8}.get(ad.get("risk_level"), 0)
+    if risk.UNREAL in (ad.get("risk_flags") or ""):
+        pts -= 25                     # the "bargain" would otherwise top every list
     return max(0, min(100, pts))
 
 

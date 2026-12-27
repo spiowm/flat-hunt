@@ -57,6 +57,16 @@ def test_low_price_alone_is_a_find_and_not_a_warning():
     assert risk.level(["акаунту лише 5 дн."]) == "high"
 
 
+def test_unreal_price_does_not_top_the_list(cfg):
+    """4500 for two rooms on Svobody avenue was the price of New Year's Eve."""
+    bargain = base_ad(price=4500, area=45, photos=5)
+    bargain["risk_flags"] = "; ".join(risk.flags(bargain, 480))
+    bargain["risk_level"] = risk.level([bargain["risk_flags"]])
+    assert bargain["risk_level"] == "medium"
+    prefs = Prefs(rooms=[1], price_max=20000)
+    assert match.score(bargain, prefs, cfg) < match.score(base_ad(price=15000, photos=5), prefs, cfg)
+
+
 def test_neighbourhood_is_replaced_by_the_district_around_it(conn):
     assert dimria.normalize({"realty_id": 1, "district_name_uk": "Сихів"})["district"] is None
     for i in range(6):

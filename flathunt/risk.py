@@ -24,6 +24,9 @@ URGENCY = ("тільки сьогодні", "терміново здам", "пе
 
 
 CHEAP = "ціна нижча за ринок на 40%+"
+# A daily rate, a typo or bait. Between 0.26 and 0.35 of the median there was
+# not a single listing, so the line is drawn there
+UNREAL = "ціна втричі нижча за ринок"
 
 
 def age_days(created):
@@ -62,7 +65,9 @@ def flags(ad, median_price_per_m2=None):
     # A too-good price is the main bait in a rental scam
     if median_price_per_m2 and ad.get("price") and ad.get("area"):
         own = ad["price"] / ad["area"]
-        if own < median_price_per_m2 * 0.6:
+        if own < median_price_per_m2 * 0.3:
+            out.append(UNREAL)
+        elif own < median_price_per_m2 * 0.6:
             out.append(CHEAP)
 
     if not ad.get("photos"):
@@ -141,12 +146,12 @@ def level(flag_list):
     """Overall level: the more matches, the more suspicious."""
     if not flag_list:
         return None
-    heavy = {"просить передоплату", "не показує особисто"} & set(flag_list)
+    heavy = {"просить передоплату", "не показує особисто", UNREAL} & set(flag_list)
     # Thirty-four "owners" from accounts under a month old, all with one style
     # of description and a price just below the market: that is a farm
     fresh = any(f.startswith("акаунту лише") for f in flag_list)
     young = any(f.startswith("акаунту") for f in flag_list)
-    if fresh or len(heavy) == 2 or len(flag_list) >= 3:
+    if fresh or len(heavy) >= 2 or len(flag_list) >= 3:
         return "high"
     # A low price alone is mostly an honest old flat, the best find there is:
     # the median is set by new buildings. It counts next to another sign.
