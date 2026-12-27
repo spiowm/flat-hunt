@@ -75,7 +75,8 @@ def test_lun_is_read_until_its_own_total(cfg, monkeypatch):
     found = lun.collect(1, cfg, deep=True)
     assert found.live == ["lun:1", "lun:2", "lun:3"]
     assert found.complete
-    assert len(site.asked) == 2, "no page is asked after the last one"
+    assert site.asked == ["https://lun.ua/rent/lviv/flats-odnokimnatni",
+                          "https://lun.ua/rent/lviv/flats-odnokimnatni?page=2"], "nothing is asked after the last page"
 
 
 def test_lun_empty_page_in_the_middle_is_not_the_end(cfg, monkeypatch):

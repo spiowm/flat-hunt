@@ -27,6 +27,8 @@ from .found import Found
 # 355 two-room flats, and neither runs out within fifteen pages.
 ROOM_PATH = {1: "flats-odnokimnatni", 2: "flats-dvokimnatni", 3: "flats-trykimnatni",
              4: "flats-chotyrikimnatni"}
+# The canonical address: /uk/rent/... leads here through two redirects on every page
+CATALOG = "https://lun.ua/rent/lviv/"
 NBU_RATES = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json"
 IMAGE_CDN = "https://market-images.lunstatic.net/lun-ua/720/960/images/{}.webp"
 
@@ -112,8 +114,7 @@ def parse_page(html):
 
 
 def fetch_page(session, page, path):
-    base = f"https://lun.ua/uk/rent/lviv/{path}"
-    url = base if page == 1 else f"{base}?page={page}"
+    url = CATALOG + path + (f"?page={page}" if page > 1 else "")
 
     def once():
         r = session.get(url)
