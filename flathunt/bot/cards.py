@@ -18,7 +18,7 @@ from ..prefs import FAMILY
 CAPTION_LIMIT = 1024
 ROOMS_WORD = {1: "1-кімнатна", 2: "2-кімнатна", 3: "3-кімнатна"}
 SITES = {"olx": "OLX", "olx.ua": "OLX", "dimria": "DIM.RIA", "dom.ria.com": "DIM.RIA", "lun.ua": "ЛУН"}
-RISK_TITLE = {"medium": "Обережно", "low": "Перевір"}
+RISK_TITLE = {"high": "Схоже на шахрайство", "medium": "Обережно", "low": "Перевір"}
 
 
 def money(value):
@@ -105,15 +105,15 @@ def place_line(ad, prefs):
     return f"🚶 <b>~{walk} хв</b> пішки {to} (без номера будинку)"
 
 
-def reasons(ad, prefs, table=None):
+def reasons(ad, prefs, prices=None):
     """(for, against): the few facts that decide whether to open the listing."""
     pro, con = [], []
 
-    compared = market.versus(ad, table or {})
+    compared = market.versus(ad, prices or market.Market())
     if compared:
-        percent, local = compared
+        percent, local, _ = compared
         where = "у районі" if local else "у місті"
-        if percent <= -8:
+        if percent <= -15:
             pro.append(f"на {-percent}% дешевше за схожі {where}")
         elif percent >= 15:
             con.append(f"на {percent}% дорожче за схожі {where}")
@@ -170,7 +170,7 @@ def _clip(items, limit):
     return out
 
 
-def card(ad, prefs, table=None, note=None):
+def card(ad, prefs, prices=None, note=None):
     """The whole card. `note` is a line above it: "Нова", "Ціна впала"."""
     rooms = ad.get("rooms")
     head = ROOMS_WORD.get(rooms, f"{rooms}-кімнатна" if rooms else "Квартира")
@@ -202,7 +202,7 @@ def card(ad, prefs, table=None, note=None):
         lines.append(distance)
     lines.append("🏢 Агенція" if ad.get("is_business") else "👤 Власник")
 
-    pro, con = reasons(ad, prefs, table)
+    pro, con = reasons(ad, prefs, prices)
     if pro:
         lines += ["", "✅ " + escape(" · ".join(_clip(pro, 220)))]
     if con:

@@ -71,7 +71,7 @@ def _brief(ad, prefs, medians, reacted, viewed):
         "owner": not ad["is_business"], "phone": cards.phone_pretty(ad["phone"]),
         "pro": pro, "con": con,
         "risk": ad["risk_flags"] if ad.get("risk_level") in cards.RISK_TITLE else None,
-        "market": {"percent": compared[0], "local": compared[1]} if compared else None,
+        "market": dict(zip(("percent", "local", "usual"), compared, strict=True)) if compared else None,
         "photo": ad["photo_url"], "photos_count": ad["photos"] or 0,
         "posted": cards.posted(ad["days_listed"]),
         "sources": sorted({cards.SITES.get(s, s) for s in (ad["source_group"] or ad["source"]).split(",")}),
@@ -83,14 +83,14 @@ def _brief(ad, prefs, medians, reacted, viewed):
 async def me(request):
     conn, cfg, user, prefs = request.app[CONN], request.app[CFG], request[USER], request[PREFS]
     store.log_event(conn, user["chat_id"], "app_open")
-    medians = delivery.table(conn)
+    medians = delivery.market_now(conn)
     return web.json_response({
         "prefs": json.loads(prefs.dumps()), "ready": prefs.ready, "state": user["state"],
         "count": len(delivery.matches(conn, cfg, prefs)),
         "saved": len(store.favourites(conn, user["chat_id"])),
         "districts": DISTRICTS,
         "places": [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in screens.PLACES.values()],
-        "medians": {str(rooms): price for (rooms, district), price in medians.items() if district is None},
+        "medians": {str(rooms): price for (rooms, district), price in medians.rent.items() if district is None},
     })
 
 
@@ -119,7 +119,7 @@ async def save(request):
 async def ads(request):
     conn, cfg, chat_id, prefs = request.app[CONN], request.app[CFG], request[USER]["chat_id"], request[PREFS]
     tab, offset = request.query.get("tab", "all"), max(0, int(request.query.get("offset", 0)))
-    reacted, viewed, medians = store.reactions(conn, chat_id), store.viewed_ids(conn, chat_id), delivery.table(conn)
+    reacted, viewed, medians = store.reactions(conn, chat_id), store.viewed_ids(conn, chat_id), delivery.market_now(conn)
     if tab == "saved":
         found = [delivery.dress(conn, cfg, row, prefs) for row in store.favourites(conn, chat_id)]
     elif tab == "hidden":
@@ -147,15 +147,11 @@ async def ad_page(request):
     alive = await delivery.verify(ad_id, cfg, prefs)
     row = store.get_ad(conn, ad_id)
     ad = delivery.dress(conn, cfg, row, prefs)
-    medians = delivery.table(conn)
+    medians = delivery.market_now(conn)
     store.mark_sent(conn, chat_id, [ad_id], "browse")
     store.log_event(conn, chat_id, "view", ad_id)
     full = _brief(ad, prefs, medians, store.reactions(conn, chat_id), {ad_id})
     photos = json.loads(row["photo_urls"] or "[]") or ([row["photo_url"]] if row["photo_url"] else [])
-    compared = market.versus(ad, medians)
-    if compared:
-        key = (min(ad["rooms"], 4), ad["district"] if compared[1] else None)
-        full["market"]["median"] = medians[key]
     return web.json_response(full | {
         "gone": not alive, "description": row["description"], "photos": photos,
         "renovation": row["renovation"], "utilities": row["utilities"], "commission": row["commission"],

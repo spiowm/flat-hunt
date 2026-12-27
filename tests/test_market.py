@@ -9,7 +9,7 @@ import pytest
 
 from flathunt import dimria, geo, llm, match, pipeline, risk, store
 from flathunt.bot import screens
-from flathunt.market import versus
+from flathunt.market import Market, versus
 from flathunt.prefs import FAMILY, FRIENDS, SOLO, Prefs
 
 from .conftest import base_ad, put
@@ -148,7 +148,9 @@ def test_budget_buttons_follow_the_market():
 
 
 def test_comparison_with_the_district_and_with_the_city():
-    table = {(1, "Галицький"): 20000, (1, None): 25000}
-    assert versus(base_ad(price=15000, district="Галицький"), table) == (-25, True)
-    assert versus(base_ad(price=15000, district="Сихівський"), table) == (-40, False)
-    assert versus(base_ad(price=15000, rooms=2), table) is None
+    prices = Market(per_m2={(1, "Галицький"): 500, (1, None): 625})
+    ad = base_ad(price=15000, area=40, district="Галицький")
+    assert versus(ad, prices) == (-25, True, 20000)
+    assert versus(ad | {"district": "Сихівський"}, prices) == (-40, False, 25000)
+    assert versus(ad | {"rooms": 2}, prices) is None
+    assert versus(ad | {"area": 24}, prices) == (25, True, 12000), "a small flat is compared with small ones"

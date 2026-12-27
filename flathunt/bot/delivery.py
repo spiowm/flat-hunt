@@ -27,8 +27,8 @@ DIGEST_SIZE = 6
 PAUSE = 0.05
 
 
-def table(conn):
-    return market.medians(store.live_ads(conn))
+def market_now(conn):
+    return market.survey(store.live_ads(conn))
 
 
 def matches(conn, cfg, prefs):
@@ -83,9 +83,9 @@ async def verify(ad_id, cfg, prefs):
     return await asyncio.to_thread(_verify, ad_id, cfg, prefs)
 
 
-async def send_card(bot, chat_id, ad, prefs, medians, *, liked=False, note=None, what="-", pos=-1, total=0):
+async def send_card(bot, chat_id, ad, prefs, prices, *, liked=False, note=None, what="-", pos=-1, total=0):
     """A photo with a caption, or plain text when the photo does not load."""
-    text = cards.card(ad, prefs, medians, note)
+    text = cards.card(ad, prefs, prices, note)
     keyboard = screens.ad_buttons(ad, prefs, liked, what, pos, total)
     if ad.get("photo_url"):
         try:
@@ -95,9 +95,9 @@ async def send_card(bot, chat_id, ad, prefs, medians, *, liked=False, note=None,
     return await bot.send_message(chat_id, text, reply_markup=keyboard)
 
 
-async def edit_card(message, ad, prefs, medians, *, liked=False, what="-", pos=-1, total=0):
+async def edit_card(message, ad, prefs, prices, *, liked=False, what="-", pos=-1, total=0):
     """Replace the listing inside an existing message."""
-    text = cards.card(ad, prefs, medians)
+    text = cards.card(ad, prefs, prices)
     keyboard = screens.ad_buttons(ad, prefs, liked, what, pos, total)
     if message.photo and ad.get("photo_url"):
         try:
@@ -108,7 +108,7 @@ async def edit_card(message, ad, prefs, medians, *, liked=False, what="-", pos=-
                 return message
             log.info("photo of %s refused: %s", ad["id"], exc.message)
     # A message cannot turn from a photo into a text or back, so it is replaced
-    sent = await send_card(message.bot, message.chat.id, ad, prefs, medians,
+    sent = await send_card(message.bot, message.chat.id, ad, prefs, prices,
                            liked=liked, what=what, pos=pos, total=total)
     try:
         await message.delete()
@@ -146,7 +146,7 @@ def remember_backlog(conn, cfg, chat_id, prefs):
     store.mark_sent(conn, chat_id, [ad["id"] for ad in matches(conn, cfg, prefs)], "backlog")
 
 
-async def _notify(bot, conn, cfg, user, medians):
+async def _notify(bot, conn, cfg, user, prices):
     prefs, chat_id = Prefs.loads(user["prefs"]), user["chat_id"]
     daily = prefs.schedule == DAILY
     if daily and not digest_due(user):
@@ -165,7 +165,7 @@ async def _notify(bot, conn, cfg, user, medians):
         ad = dress(conn, cfg, store.get_ad(conn, ad["id"]), prefs)
         if match.reject(ad, prefs, ad["walk"]) or ad["score"] < prefs.min_score:
             continue
-        await send_card(bot, chat_id, ad, prefs, medians)
+        await send_card(bot, chat_id, ad, prefs, prices)
         store.mark_sent(conn, chat_id, [ad["id"]], "push")
         store.log_event(conn, chat_id, "push", ad["id"], score=ad["score"])
         sent += 1
@@ -200,10 +200,10 @@ async def _favourites_news(bot, conn, user):
 
 async def deliver(bot, conn, cfg):
     """One round over all active users. One person's failure never stops the rest."""
-    medians, total = table(conn), 0
+    prices, total = market_now(conn), 0
     for user in store.active_users(conn):
         try:
-            total += await _notify(bot, conn, cfg, user, medians)
+            total += await _notify(bot, conn, cfg, user, prices)
             await _favourites_news(bot, conn, user)
         except TelegramForbiddenError:
             store.set_user(conn, user["chat_id"], state="blocked")

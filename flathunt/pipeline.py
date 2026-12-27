@@ -144,9 +144,9 @@ def judge(conn, cfg):
     share_accounts(conn)
     rows = [dict(r) for r in conn.execute(
         "SELECT * FROM ads WHERE ifnull(misses, 0) < ?", (store.MISS_LIMIT,))]
-    per_m2 = market.median_per_m2(rows)
+    per_m2 = market.survey(rows).per_m2
     for ad in rows:
-        marks = risk.flags(ad, per_m2.get(min(ad["rooms"] or 0, 4)))
+        marks = risk.flags(ad, per_m2.get((min(ad["rooms"] or 0, 4), None)))
         conn.execute(
             "UPDATE ads SET unfit = ?, layout_status = ?, risk_flags = ?, risk_level = ? WHERE id = ?",
             (match.unfit(ad, cfg), layout.status(ad, cfg), "; ".join(marks) or None,

@@ -3,41 +3,46 @@
 "17 000 for two rooms" says nothing to somebody who has just started
 looking. "12% cheaper than similar ones" does.
 """
+from dataclasses import dataclass, field
 from statistics import median
 
 ENOUGH = 8          # fewer listings than this is an anecdote, not a market
 
 
-def medians(ads):
-    """Median rent by (rooms, district), and by rooms alone for thin districts."""
-    groups = {}
+@dataclass(frozen=True)
+class Market:
+    """Medians by (rooms, district). The district None stands for the whole city."""
+    rent: dict = field(default_factory=dict)
+    per_m2: dict = field(default_factory=dict)
+
+
+def survey(ads):
+    rent, per_m2 = {}, {}
     for ad in ads:
-        price, rooms = ad["price"], ad["rooms"]
-        if not price or not rooms:
+        if not ad["price"] or not ad["rooms"]:
             continue
-        rooms = min(rooms, 4)
-        groups.setdefault((rooms, None), []).append(price)
-        if ad["district"]:
-            groups.setdefault((rooms, ad["district"]), []).append(price)
-    return {key: median(prices) for key, prices in groups.items() if len(prices) >= ENOUGH}
+        for district in {None, ad["district"]}:
+            key = min(ad["rooms"], 4), district
+            rent.setdefault(key, []).append(ad["price"])
+            if ad["area"]:
+                per_m2.setdefault(key, []).append(ad["price"] / ad["area"])
+    return Market(*({key: median(values) for key, values in groups.items() if len(values) >= ENOUGH}
+                    for groups in (rent, per_m2)))
 
 
-def median_per_m2(ads):
-    """Median price of a square metre by room count, for the scam signal."""
-    groups = {}
-    for ad in ads:
-        if ad["price"] and ad["area"] and ad["rooms"]:
-            groups.setdefault(min(ad["rooms"], 4), []).append(ad["price"] / ad["area"])
-    return {rooms: median(v) for rooms, v in groups.items() if len(v) >= ENOUGH}
+def versus(ad, market):
+    """(percent against similar flats, whether they are from the same district,
+    what this one would usually cost), or None when there is nothing to compare with.
 
-
-def versus(ad, table):
-    """(percent against the median, whether the district itself was compared) or None."""
-    if not ad.get("price") or not ad.get("rooms"):
+    Similar means as many rooms and the same area. The plain median by rooms made
+    every flat "cheaper than similar ones" for a person whose budget is below it.
+    """
+    if not ad.get("price") or not ad.get("rooms") or not ad.get("area"):
         return None
-    rooms = min(ad["rooms"], 4)
-    local = table.get((rooms, ad.get("district")))
-    base = local or table.get((rooms, None))
-    if not base:
+    rooms, district = min(ad["rooms"], 4), ad.get("district")
+    local = market.per_m2.get((rooms, district)) if district else None
+    rate = local or market.per_m2.get((rooms, None))
+    if not rate:
         return None
-    return round((ad["price"] / base - 1) * 100), bool(local and ad.get("district"))
+    usual = rate * ad["area"]
+    return round((ad["price"] / usual - 1) * 100), bool(local), round(usual)

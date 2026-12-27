@@ -71,7 +71,7 @@ def _render(step, flow, conn, cfg, user, prefs):
     if step == "settings":
         return screens.settings(prefs, user["state"], count)
     if step == "budget":
-        return screens.budget(prefs, flow, count, delivery.table(conn))
+        return screens.budget(prefs, flow, count, delivery.market_now(conn).rent)
     return screens.QUESTIONS[step](prefs, flow, count)
 
 
@@ -378,11 +378,11 @@ async def _page(message, what, pos, conn, cfg, user, prefs, new=False):
     ad = delivery.dress(conn, cfg, store.get_ad(conn, ad_id), prefs)
     liked = store.reactions(conn, chat_id).get(ad_id) == "like"
     options = {"liked": liked, "what": what, "pos": pos, "total": len(ids)}
-    medians = delivery.table(conn)
+    prices = delivery.market_now(conn)
     if new:
-        await delivery.send_card(message.bot, chat_id, ad, prefs, medians, **options)
+        await delivery.send_card(message.bot, chat_id, ad, prefs, prices, **options)
     else:
-        await delivery.edit_card(message, ad, prefs, medians, **options)
+        await delivery.edit_card(message, ad, prefs, prices, **options)
     store.mark_sent(conn, chat_id, [ad_id], "browse")
 
 
@@ -438,7 +438,7 @@ async def act(query, callback_data, conn, cfg, user, prefs):
     if do == "unhide":
         store.react(conn, chat_id, ad["id"], None)
         shown = delivery.dress(conn, cfg, ad, prefs)
-        await delivery.edit_card(query.message, shown, prefs, delivery.table(conn))
+        await delivery.edit_card(query.message, shown, prefs, delivery.market_now(conn))
         return await query.answer("Повернуто")
     if do in ("hide", "rented", "scam"):
         store.react(conn, chat_id, ad["id"], do)
