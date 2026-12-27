@@ -427,6 +427,7 @@ class List {
     this.run = Symbol('run');
     this.rows = new Map();
     this.loading = this.done = false;
+    this.shift = 0;
     this.box.replaceChildren();
     return this.load();
   }
@@ -438,12 +439,13 @@ class List {
     this.watch.disconnect();
     this.tail.replaceChildren(...ghosts(this.rows.size ? 1 : 3));
     try {
-      const offset = [...this.rows.keys()].filter((id) => this.inPlace(known.get(id))).length;
+      const offset = this.shift + [...this.rows.keys()].filter((id) => this.inPlace(known.get(id))).length;
       const page = await api(`/ads?${new URLSearchParams({ ...this.query(), offset })}`);
       if (run !== this.run) return;
       for (const item of page.items) {
         const ad = remember(item);
-        if (this.rows.has(ad.id)) continue;
+        // New flats at the top push the known ones onto the next page
+        if (this.rows.has(ad.id)) { this.shift += 1; continue; }
         this.rows.set(ad.id, card(ad, this.actions));
         this.box.append(this.rows.get(ad.id));
       }
