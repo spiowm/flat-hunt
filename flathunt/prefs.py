@@ -13,7 +13,7 @@ HOUSEHOLDS = (SOLO, COUPLE, FAMILY, FRIENDS)
 # search for removed listings and the filters need nothing special. The price is
 # that this zero is an answer: check `is None`, never `if rooms`
 ROOM = 0
-ROOMS = (1, 2, 3, 4)          # 4 means "four or more"
+ROOMS = (ROOM, 1, 2, 3, 4)    # 4 means "four or more"
 
 # How picky the notifications are. The number is the lowest score that is sent.
 QUALITY = {"all": 0, "good": 45, "top": 65}
@@ -92,7 +92,7 @@ class Prefs:
 
         def some_of(key, allowed):
             value = data.get(key) or []
-            if not isinstance(value, list) or any(v not in allowed for v in value):
+            if not isinstance(value, list) or any(isinstance(v, bool) or v not in allowed for v in value):
                 raise ValueError(key)
             return sorted(set(value))
 

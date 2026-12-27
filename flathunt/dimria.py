@@ -14,10 +14,14 @@ import time
 
 from curl_cffi import requests as http
 
-from . import geo, net
+from . import geo, net, room
 from .found import Found
+from .prefs import ROOM
 
 CATALOG = "https://dom.ria.com/uk/arenda-kvartir/lvov-{rooms}k/"
+ROOMS_CATALOG = "https://dom.ria.com/uk/arenda-komnat/lvov/"
+HAS_ROOMS = True
+ROOM_TYPE = 3                  # `realty_type_id`
 SITE = "https://dom.ria.com/uk/"
 PHOTO = "https://cdn.riastatic.com/photosnew/dom/photo/{slug}__{id}fl.jpg"
 STATE_KEY = "window.__INITIAL_STATE__="
@@ -51,7 +55,8 @@ def _extract_state(html):
 
 def fetch_page(session, rooms, page):
     """(listings, how many there are in total)"""
-    url = CATALOG.format(rooms=rooms) + (f"?page={page}" if page > 1 else "")
+    base = ROOMS_CATALOG if rooms == ROOM else CATALOG.format(rooms=rooms)
+    url = base + (f"?page={page}" if page > 1 else "")
 
     def once():
         r = session.get(url)
@@ -133,7 +138,9 @@ def normalize(item):
     # A blurred point passed off as an exact one gives the flat false minutes
     exact = bool(lat and lon) and not _hidden_house(item)
     realty_id, photos = item.get("realty_id"), _photos(item)
-    rooms = item.get("rooms_count") or item.get("roomsCount")
+    rooms, area = item.get("rooms_count") or item.get("roomsCount"), _num(item.get("total_square_meters"))
+    is_room = item.get("realty_type_id") == ROOM_TYPE
+    kind = "Кімната" if is_room else f"{rooms}-кімнатна" if rooms else None
     url = item.get("beautiful_url") or ""
 
     return {
@@ -141,11 +148,11 @@ def normalize(item):
         "source": "dimria",
         "ext_id": str(realty_id),
         "url": url if url.startswith("http") else SITE + url.lstrip("/"),
-        "title": " ".join(x for x in (f"{rooms}-кімнатна" if rooms else None, street) if x),
+        "title": " ".join(x for x in (kind, street) if x),
         "description": (item.get("description_uk") or item.get("description") or "").strip()[:4000],
         "price": _price_uah(item),
-        "rooms": min(rooms, 4) if rooms else None,
-        "area": _num(item.get("total_square_meters")),
+        "rooms": ROOM if is_room else min(rooms, 4) if rooms else None,
+        "area": room.area(area) if is_room else area,
         "floor": item.get("floor"),
         "total_floors": item.get("floors_count"),
         "house_type": item.get("wall_type_uk") or item.get("realty_type_name_uk"),

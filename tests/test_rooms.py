@@ -1,8 +1,10 @@
 """A room is a flat with zero rooms, and zero is an answer, not a missing value."""
+import types
 
 import pytest
 
-from flathunt import dedup, layout, llm, market, match, room, store
+from flathunt import budget, dedup, dimria, layout, llm, market, match, olx, pipeline, room, store
+from flathunt.found import Found
 from flathunt.prefs import COUPLE, FRIENDS, ROOM, Prefs
 
 from .conftest import base_ad, put
@@ -12,6 +14,78 @@ from .test_web import FILTERS, ask  # noqa: F401
 
 def a_room(**over):
     return base_ad(**({"rooms": ROOM, "price": 6000, "area": None} | over))
+
+
+def raw_olx(ad_id=1, category=olx.ROOMS_LONG_TERM, **params):
+    values = {"price": {"value": 6000, "currency": "UAH"}, "total_area": {"key": "14", "label": "14 м²"},
+              "floor": {"key": "3", "label": "3"}, "total_floors": {"key": "9", "label": "9"},
+              "number_of_rooms": {"key": "3", "label": "3"}}
+    values |= {key: {"key": value, "label": str(value)} for key, value in params.items()}
+    return {"id": ad_id, "url": f"https://www.olx.ua/{ad_id}", "title": "Здам кімнату", "description": "Затишно",
+            "status": "active", "category": {"id": category}, "location": {"city": {"id": 176, "name": "Львів"}},
+            "params": [{"key": key, "value": value} for key, value in values.items()]}
+
+
+# --------------------------------------------------------------------------
+# Collecting
+# --------------------------------------------------------------------------
+
+def test_olx_asks_for_the_category_of_rooms_and_not_for_a_size(monkeypatch):
+    asked = []
+
+    def get(url, params, **_):
+        asked.append(params)
+        return types.SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {
+            "data": [raw_olx(1), raw_olx(2, category=olx.FLATS_LONG_TERM)], "metadata": {"visible_total_count": 1}})
+
+    monkeypatch.setattr(olx.http, "get", get)
+    found = olx.collect(ROOM, {"collector": {"delay": 0}}, deep=True)
+    assert asked[0]["category_id"] == olx.ROOMS_LONG_TERM
+    assert not any("number_of_rooms" in key for key in asked[0])
+    assert found.live == ["olx:1"], "a flat that pads the results is not a room"
+    assert found.complete
+
+
+def test_area_of_the_whole_flat_is_not_the_area_of_the_room():
+    ad = olx.normalize(raw_olx())
+    assert (ad["rooms"], ad["area"], ad["floor"]) == (ROOM, 14, 3)
+    assert olx.normalize(raw_olx(total_area="72"))["area"] is None
+    assert olx.normalize(raw_olx(category=olx.FLATS_LONG_TERM, total_area="72"))["area"] == 72
+
+
+def test_room_for_a_family_and_for_students_is_for_both():
+    def restrictions(*extra, **over):
+        return olx.normalize(raw_olx(additional=list(extra), **over))["restrictions"]
+
+    assert restrictions("only_family") == "лише для сім'ї"
+    assert restrictions("only_family", "students") is None
+    assert restrictions("with_owner", "students") == room.WITH_OWNERS
+    assert restrictions("only_family", "students", category=olx.FLATS_LONG_TERM) == "лише для сім'ї"
+
+
+def test_dimria_tells_a_room_from_a_one_room_flat():
+    item = {"realty_id": 7, "rooms_count": 1, "total_square_meters": 18, "realty_type_id": dimria.ROOM_TYPE,
+            "street_name_uk": "Зелена"}
+    ad = dimria.normalize(item)
+    assert (ad["rooms"], ad["area"]) == (ROOM, 18)
+    assert ad["title"].startswith("Кімната")
+    assert dimria.normalize(item | {"realty_type_id": 2})["rooms"] == 1
+
+
+def test_a_site_without_rooms_is_not_asked_about_them(conn, cfg, monkeypatch):
+    asked = []
+
+    def source(name, **marks):
+        def collect(rooms, *_, **__):
+            asked.append((name, rooms))
+            return Found([], complete=True)
+        return types.SimpleNamespace(collect=collect, **marks)
+
+    monkeypatch.setattr(pipeline, "SOURCES", {"olx": source("olx", HAS_ROOMS=True), "lun": source("lun")})
+    monkeypatch.setattr(budget, "due", lambda *_: True)
+    pipeline.crawl(conn, cfg)
+    assert ("olx", ROOM) in asked and ("lun", 1) in asked
+    assert ("lun", ROOM) not in asked
 
 
 # --------------------------------------------------------------------------
@@ -42,6 +116,12 @@ def test_room_is_shown_only_to_those_who_look_for_one():
     assert match.reject(a_room(), room_hunter) is None
     assert match.reject(base_ad(), room_hunter) == "rooms"
     assert match.reject(base_ad(rooms=None), room_hunter) is None, "an unknown size is not a zero"
+
+
+def test_false_is_not_a_room():
+    assert Prefs.clean({"rooms": [0, 1]}).rooms == [0, 1]
+    with pytest.raises(ValueError):
+        Prefs.clean({"rooms": [False]})
 
 
 def test_a_couple_does_not_call_about_a_room_for_one():

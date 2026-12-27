@@ -14,11 +14,13 @@ import time
 # handshake and solves this on any host.
 from curl_cffi import requests as http
 
-from . import net
+from . import net, room
 from .found import Found
+from .prefs import ROOM
 
 API = "https://www.olx.ua/api/v1/offers/"
-FLATS_LONG_TERM = 1760
+FLATS_LONG_TERM, ROOMS_LONG_TERM = 1760, 1756
+HAS_ROOMS = True
 LVIV = {"region_id": 5, "city_id": 176}
 
 ROOMS = {1: ("odnokomnatnye",), 2: ("dvuhkomnatnye",), 3: ("trehkomnatnye",),
@@ -34,9 +36,9 @@ BLACKOUT = {"water_supply": "вода", "heating": "опалення", "internet
 
 
 def fetch(rooms, offset, limit=PAGE):
-    params = {"category_id": FLATS_LONG_TERM, **LVIV, "limit": limit, "offset": offset,
-              "sort_by": "created_at:desc"}
-    for i, word in enumerate(ROOMS[rooms]):
+    params = {"category_id": ROOMS_LONG_TERM if rooms == ROOM else FLATS_LONG_TERM, **LVIV,
+              "limit": limit, "offset": offset, "sort_by": "created_at:desc"}
+    for i, word in enumerate(ROOMS.get(rooms, ())):
         params[f"filter_enum_number_of_rooms_string[{i}]"] = word
 
     def once():
@@ -77,6 +79,16 @@ def _photos(ad):
             for p in ad.get("photos") or [] if p.get("link")]
 
 
+def _restrictions(extra, is_room):
+    if not is_room:
+        return "лише для сім'ї" if "only_family" in extra else None
+    if "with_owner" in extra:
+        return room.WITH_OWNERS
+    # Four rooms out of five "only for families" are for students as well:
+    # people tick everything, and a student would never see these rooms
+    return "лише для сім'ї" if "only_family" in extra and "students" not in extra else None
+
+
 def normalize(ad):
     """Convert an OLX listing to the internal schema."""
     params = _params(ad)
@@ -93,6 +105,7 @@ def normalize(ad):
 
     location, user, photos = ad.get("location") or {}, ad.get("user") or {}, _photos(ad)
     extra, pets, blackout = keys("additional"), keys("pets"), keys("blackout_autonomy")
+    is_room, area = (ad.get("category") or {}).get("id") == ROOMS_LONG_TERM, _num(label("total_area"))
     return {
         "id": f"olx:{ad['id']}",
         "source": "olx",
@@ -101,8 +114,9 @@ def normalize(ad):
         "title": (ad.get("title") or "").strip(),
         "description": _plain(ad.get("description"))[:4000],
         "price": _price(ad),
-        "rooms": next((ROOMS_TO_INT[k] for k in keys("number_of_rooms_string") if k in ROOMS_TO_INT), None),
-        "area": _num(label("total_area")),
+        "rooms": ROOM if is_room else next(
+            (ROOMS_TO_INT[k] for k in keys("number_of_rooms_string") if k in ROOMS_TO_INT), None),
+        "area": room.area(area) if is_room else area,
         "floor": integer("floor"),
         "total_floors": integer("total_floors"),
         "layout": label("layout"),
@@ -119,7 +133,7 @@ def normalize(ad):
         "commission": "немає" if "1" in [str(k) for k in keys("commission")] else None,
         "pets": None if not pets else "ні" if pets == ["no"] else "так",
         "kids": "так" if "with_children" in extra else None,
-        "restrictions": "лише для сім'ї" if "only_family" in extra else None,
+        "restrictions": _restrictions(extra, is_room),
         "backup_power": "є" if "backup_power_supply" in blackout else None,
         "blackout": ", ".join(BLACKOUT[k] for k in blackout if k in BLACKOUT) or None,
         "created_time": ad.get("created_time"),

@@ -7,6 +7,8 @@ from flathunt.prefs import ROOMS
 
 from .conftest import base_ad, put
 
+FLATS = ROOMS[1:]       # a site without rooms is not asked about them
+
 
 class Site:
     def __init__(self, fails=()):
@@ -32,17 +34,17 @@ def passes(conn, cfg, monkeypatch):
 
 def test_a_site_that_refuses_is_left_alone_and_does_not_disturb_the_others(passes):
     """One failing source used to make every pass a full crawl of all of them."""
-    refusing, fine = passes(a=Site(fails=ROOMS), b=Site())
-    assert refusing == [True] * len(ROOMS)
-    assert fine == [True] * len(ROOMS) + [False] * len(ROOMS)
+    refusing, fine = passes(a=Site(fails=FLATS), b=Site())
+    assert refusing == [True] * len(FLATS)
+    assert fine == [True] * len(FLATS) + [False] * len(FLATS)
 
 
 def test_one_failed_list_does_not_stop_the_source(passes):
-    assert passes(a=Site(fails=(1,))) == [[True] * len(ROOMS) + [False] * len(ROOMS)]
+    assert passes(a=Site(fails=(1,))) == [[True] * len(FLATS) + [False] * len(FLATS)]
 
 
 def test_a_slow_source_is_asked_rarely_and_never_in_full(passes):
-    assert passes(a=Site(), options={"deep": False, "every_hours": 1}) == [[False] * len(ROOMS)]
+    assert passes(a=Site(), options={"deep": False, "every_hours": 1}) == [[False] * len(FLATS)]
 
 
 def test_a_source_never_read_in_full_forgets_what_it_has_not_met(conn, passes):
@@ -63,7 +65,7 @@ def test_an_empty_answer_does_not_take_down_a_whole_source(conn, passes, cfg, mo
 
     site = Whole()
     passes(1, x=site)
-    live = len(ROOMS) * 40
+    live = len(FLATS) * 40
     alive = "SELECT count(*) FROM ads WHERE ifnull(misses, 0) = 0"
     assert conn.execute(alive).fetchone()[0] == live
 
@@ -73,7 +75,7 @@ def test_an_empty_answer_does_not_take_down_a_whole_source(conn, passes, cfg, mo
     assert conn.execute(alive).fetchone()[0] == live
     site.size = 35                                          # five listings have really gone
     pipeline.crawl(conn, cfg)
-    assert conn.execute(alive).fetchone()[0] == len(ROOMS) * 35
+    assert conn.execute(alive).fetchone()[0] == len(FLATS) * 35
 
 
 def test_a_page_without_the_total_is_not_the_whole_list(cfg, conn, monkeypatch):

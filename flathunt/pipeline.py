@@ -96,7 +96,9 @@ def crawl(conn, cfg, only=None):
         deep = options.get("deep", True) and budget.due(
             conn, f"{DEEP}:{name}", cfg["collector"]["deep_every_hours"])
         failed = 0
-        for rooms in ROOMS:
+        # A site without a list of rooms has nothing to answer about them
+        lists = ROOMS if getattr(source, "HAS_ROOMS", False) else ROOMS[1:]
+        for rooms in lists:
             started = time.monotonic()
             try:
                 found = source.collect(rooms, cfg, conn, deep=deep)
@@ -120,7 +122,7 @@ def crawl(conn, cfg, only=None):
                               f"rooms={rooms} error: {type(exc).__name__}: {str(exc)[:200]}")
         if options.get("keep_days"):
             store.forget_unseen(conn, name, options["keep_days"])
-        refused = failed == len(ROOMS)
+        refused = failed == len(lists)
         if deep and not refused:
             budget.charge(conn, f"{DEEP}:{name}")
         if refused or "every_hours" in options:
