@@ -173,7 +173,8 @@ async def _patiently(send):
 async def _notify(bot, conn, cfg, user, prices):
     prefs, chat_id = Prefs.loads(user["prefs"]), user["chat_id"]
     daily = prefs.schedule == DAILY
-    if not prefs.ready or (daily and not digest_due(user)) or (not daily and quiet_now(prefs)):
+    # The digest can be late, after a restart for example, and the night is quiet for it too
+    if not prefs.ready or quiet_now(prefs) or (daily and not digest_due(user)):
         return 0
 
     found = fresh_for(conn, cfg, user, prefs)

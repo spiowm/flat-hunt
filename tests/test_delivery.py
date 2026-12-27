@@ -1,7 +1,7 @@
 """Nothing due is lost and nothing comes twice, whatever breaks on the way."""
 # ruff: noqa: F811
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
@@ -13,15 +13,18 @@ from flathunt.prefs import DAILY
 
 from .test_bot import env, flats, ready  # noqa: F401
 
-EVENING = datetime(2026, 12, 28, 19, 5, tzinfo=delivery.KYIV)
+quiet_now = delivery.quiet_now          # the fixture `env` turns the night off
 
 
 @pytest.fixture()
-def evening(monkeypatch):
-    """Five past seven, for the digest and for the note that it has been sent."""
-    clock = type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None: EVENING.astimezone(tz))})
-    monkeypatch.setattr(delivery, "datetime", clock)
-    monkeypatch.setattr(store, "now", lambda: "2026-12-28T17:05:00+00:00")
+def at(monkeypatch):
+    """Set the clock in Kyiv, for the rounds and for the notes they leave."""
+    def set_clock(*moment):
+        now = datetime(*moment, tzinfo=delivery.KYIV)
+        clock = type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None: now.astimezone(tz))})
+        monkeypatch.setattr(delivery, "datetime", clock)
+        monkeypatch.setattr(store, "now", lambda: now.astimezone(UTC).isoformat(timespec="seconds"))
+    return set_clock
 
 
 def told(env):
@@ -45,8 +48,9 @@ def breaks_once(env, error, on=3):
     (TelegramRetryAfter(method=SendMessage(chat_id=1001, text="-"), message="Too Many Requests", retry_after=0), [5, 0]),
     (TelegramNetworkError(method=SendMessage(chat_id=1001, text="-"), message="timeout"), [0, 3]),
 ], ids=["asked to wait", "connection lost"])
-def test_a_digest_that_broke_off_is_continued(env, conn, cfg, evening, error, cards):
+def test_a_digest_that_broke_off_is_continued(env, conn, cfg, at, error, cards):
     """The day used to be ticked off first, and the rest of the digest was gone till tomorrow."""
+    at(2026, 12, 28, 19, 5)
     ready(conn, schedule=DAILY)
     flats(conn, 5)
     breaks_once(env, error)
@@ -64,3 +68,26 @@ def test_the_rest_is_offered_again_when_the_offer_did_not_get_through(env, conn,
                 on=delivery.PER_PASS + 1)
     rounds(env, conn, cfg, 2)
     assert "І ще 1 квартира" in env.chat(1001).messages[-1].text
+
+
+def test_a_late_digest_waits_for_the_next_evening_and_not_for_the_night(env, conn, cfg, at, monkeypatch):
+    """The bot was down from seven to eleven, and the digest came in the middle of the quiet hours."""
+    monkeypatch.setattr(delivery, "quiet_now", quiet_now)
+    ready(conn, schedule=DAILY)
+    flats(conn, 2)
+    came = []
+    for moment in ((2026, 12, 28, 23, 10), (2026, 12, 29, 9, 0), (2026, 12, 29, 19, 0), (2026, 12, 29, 19, 10)):
+        at(*moment)
+        came += rounds(env, conn, cfg, 1)
+    assert came == [0, 0, 2, 0]
+
+
+@pytest.mark.parametrize("day,after", [((2027, 3, 27), (2027, 3, 28)), ((2027, 10, 30), (2027, 10, 31))])
+def test_the_digest_keeps_its_hour_when_the_clocks_change(env, conn, cfg, at, day, after):
+    ready(conn, schedule=DAILY)
+    came = []
+    for n, moment in enumerate(((*day, 18, 59), (*day, 19, 0), (*after, 18, 59), (*after, 19, 0))):
+        at(*moment)
+        flats(conn, n + 1)
+        came += rounds(env, conn, cfg, 1)
+    assert came == [0, 2, 0, 2]
