@@ -57,6 +57,7 @@ button, input { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.scroll:focus { outline: none; }
 .muted { color: var(--muted); }
 .small { font-size: 14px; }
 

@@ -35,6 +35,9 @@ function icon(name, cls = 'icon') {
 }
 
 const button = (label, onclick, cls = 'btn') => h('button', { type: 'button', class: cls, onclick }, label);
+/** The box of a screen. It can take the focus, so that the keys scroll it, and has a name of
+ *  its own: without one a screen reader reads out everything inside. */
+const scroller = (label, ...content) => h('div', { class: 'scroll', tabindex: '-1', role: 'group', 'aria-label': label }, ...content);
 
 const digits = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '\u00a0');
 const money = (n) => `${digits(n)}\u00a0₴`;
@@ -230,7 +233,7 @@ function show(next) {
   if (route.view === 'filters' && next.view !== 'filters' && me.ready && !sameFilters()) {
     toast('Зміни у фільтрах не збережено', 'Зберегти', saveFilters);
   }
-  const from = route.view;
+  const from = route;
   route = next;
   document.body.dataset.view = next.view;
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== next.view;
@@ -241,6 +244,11 @@ function show(next) {
   const box = $(`#${next.view} .scroll`);
   if (box) box.scrollTop = next.view === 'ad' ? 0 : scrolled[next.view] ?? 0;
   enter[next.view]?.(next, from);
+  // The focus went away with the old screen: back from a listing it returns to the card
+  if (!$('#tabs').contains(document.activeElement)) {
+    const card = from.view === 'ad' && $(`#${next.view} [data-open="${CSS.escape(from.id)}"]`);
+    (card || $(`#${next.view} .scroll`))?.focus({ preventScroll: true });
+  }
   syncBack();
 }
 
@@ -432,7 +440,7 @@ function photoBox(ad, size) {
 }
 
 const priceButton = (ad) => h('h2', { class: 'price' }, h('button', {
-  type: 'button', onclick: () => openAd(ad.id), 'aria-label': `${money(ad.price)}, ${facts(ad)}, ${address(ad)}`,
+  type: 'button', 'data-open': ad.id, onclick: () => openAd(ad.id), 'aria-label': `${money(ad.price)}, ${facts(ad)}, ${address(ad)}`,
 }, money(ad.price)));
 
 function card(ad, actions) {
@@ -526,7 +534,9 @@ class List {
     if (!row) return () => {};
     const { run } = this;
     const next = row.nextSibling;
+    const focused = row.contains(document.activeElement);
     row.remove();
+    if (focused && next) $('.price button', next).focus({ preventScroll: true });
     this.rows.delete(id);
     this.total -= 1;
     if (!this.loading) this.settle();
@@ -587,7 +597,7 @@ function segment(name, options, current, pick) {
 function buildFeed() {
   const reload = (patch) => { Object.assign(feedQuery, patch); lists.feed.refresh(); };
   const fresh = h('input', { type: 'checkbox', role: 'switch', id: 'only-new', onchange: () => { haptic(); reload({ tab: fresh.checked ? 'new' : 'all' }); } });
-  $('#feed').append(h('div', { class: 'scroll' }, h('div', { class: 'page' },
+  $('#feed').append(scroller('Пошук', h('div', { class: 'page' },
     h('div', { class: 'head' }, icon('logo', 'logo'), h('h1', { id: 'total', 'aria-live': 'polite' }, 'Пошук'),
       h('label', { class: 'switch' }, h('span', {}, 'Лише нові'), fresh)),
     h('div', { class: 'tools' },
@@ -654,14 +664,14 @@ function buildSaved() {
   const body = h('div', {}, lists.saved.root);
   const pick = (name) => { body.replaceChildren(lists[name].root); lists[name].refresh(); buildSaved.shown = name; };
   buildSaved.shown = 'saved';
-  $('#saved').append(h('div', { class: 'scroll' }, h('div', { class: 'page' },
+  $('#saved').append(scroller('Обране', h('div', { class: 'page' },
     h('div', { class: 'head' }, h('h1', {}, 'Обране')),
     h('div', { class: 'tools' }, segment('Список', [['saved', 'Збережені'], ['hidden', 'Сховані']], 'saved', pick)), body)));
 }
 enter.saved = (_, from) => {
   const list = lists[buildSaved.shown];
   // Back from a listing the row stays as it was, with an empty heart that can be filled again
-  if (list.stale && !(from === 'ad' && list.rows)) list.refresh();
+  if (list.stale && !(from.view === 'ad' && list.rows)) list.refresh();
 };
 
 // ---------------------------------------------------------------- filters
@@ -828,7 +838,7 @@ function buildFilters() {
   });
 
   $('#filters').append(
-    h('div', { class: 'scroll' }, h('div', { class: 'page' },
+    scroller('Фільтри', h('div', { class: 'page' },
       when(() => !me.ready, h('div', { class: 'welcome' }, icon('logo', 'logo big'),
         h('div', {}, h('h1', {}, 'Знайдімо тобі квартиру'),
           h('p', { class: 'muted' }, 'Шукаю оренду у Львові на OLX, ЛУН, DIM.RIA і Real Estate Lviv. Досить обрати кімнати й бюджет, решта за бажанням.')))),
@@ -926,8 +936,15 @@ async function saveFilters() {
 
 // ---------------------------------------------------------------- one listing
 
+function fillAd(...content) {
+  const screen = $('#ad');
+  const focused = screen.contains(document.activeElement);
+  screen.replaceChildren(...content);
+  if (focused) $('.scroll', screen).focus({ preventScroll: true });
+}
+
 /** The screen before the listing is known, or when there is none. */
-const drawNoAd = (...content) => $('#ad').replaceChildren(h('div', { class: 'scroll' }, backLink(), h('div', { class: 'page' }, ...content)));
+const drawNoAd = (...content) => fillAd(scroller('Оголошення', backLink(), h('div', { class: 'page' }, ...content)));
 
 let adRun = 0;
 enter.ad = async ({ id }) => {
@@ -1093,8 +1110,8 @@ function drawAd(ad, full, failure = null) {
   const box = $('#ad .scroll');
   const top = box && $('#ad').dataset.id === ad.id ? box.scrollTop : 0;
   $('#ad').dataset.id = ad.id;
-  $('#ad').replaceChildren(
-    h('div', { class: 'scroll' }, backLink(), gallery(ad), h('div', { class: 'page ad' },
+  fillAd(
+    scroller('Оголошення', backLink(), gallery(ad), h('div', { class: 'page ad' },
       goneNote, riskNote,
       h('section', {}, h('h1', { class: 'price' }, money(ad.price)), costLine(ad) && h('p', { class: 'muted' }, costLine(ad)),
         h('p', { class: 'below' }, facts(ad)), reasonList(ad)),
