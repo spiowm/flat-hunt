@@ -112,3 +112,13 @@ def test_a_flat_for_one_person_in_other_words(who, text, welcome):
 ])
 def test_a_separate_toilet_does_not_make_separate_rooms(text, expected):
     assert layout.status(base_ad(rooms=2, description=text)) == expected
+
+
+@pytest.mark.parametrize("rooms, text, expected", [
+    (2, "Дві окремі кімнати і кухня-студія", layout.YES),
+    (3, "Планування: 3 окремі кімнати, кухня", layout.YES),
+    (3, "Дві окремі спальні, простора вітальня", None),
+    (2, "Окрема кімната для гостей", None),
+])
+def test_rooms_counted_as_separate(rooms, text, expected):
+    assert layout.status(base_ad(rooms=rooms, area=80.0, description=text)) == expected

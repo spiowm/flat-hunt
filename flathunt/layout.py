@@ -42,6 +42,9 @@ NOT_ROOMS = re.compile(
     r"|роздільний\s+(?:[сc]ан\w*вуз|с/[ву])\w*|роздільні\s+вигоди"
     r"|(?:суміжн|смежн)\w*[^.;,\n•]{0,12}?\b(?:[сc]ан\w*вуз|с/[ву]|вигод|ванн|туалет)\w*"
     r"|непрохідн\w*|(?:суміжн|смежн)\w*[\s-]*(?:ізольован|роздільн)\w*")
+# "Дві окремі кімнати" says it only when it counts every room of the flat
+ALL_APART = {n: re.compile(rf"\b(?:{n}|{word}) окрем(?:і|их) (?:\w+ )?(?:кімнат|спальн)")
+             for n, word in ((2, "дві"), (3, "три"))}
 # "Вільне планування" (open plan) is an empty shell without walls, not ready rooms
 OPEN_PLAN = ("вільне планування", "відкрите планування")
 
@@ -75,7 +78,7 @@ def status(ad, cfg=None):
     text = NOT_ROOMS.sub(" ", _text(ad))
     if any(w in text for w in JOINED_WORDS):
         return NO
-    if any(w in text for w in SEPARATE_WORDS):
+    if any(w in text for w in SEPARATE_WORDS) or (rooms in ALL_APART and ALL_APART[rooms].search(text)):
         return YES
 
     from_model = ad.get("separate_rooms")
