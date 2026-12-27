@@ -11,6 +11,8 @@ to sending someone after a flat that no longer exists.
 """
 from curl_cffi import requests as http
 
+from . import dimria
+
 # Status codes only. Searching the page for "this ad is no longer
 # available" does not work: OLX loads the full UI translation dictionary
 # into every page, so the phrase is present on live pages too. The first
@@ -35,4 +37,4 @@ def check(url, timeout=20):
         return False
     if r.status_code >= 400:
         return None
-    return True
+    return not (url.startswith(dimria.SITE) and dimria.archived(r.text))

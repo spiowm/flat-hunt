@@ -44,6 +44,17 @@ def _extract_state(html):
         return None
 
 
+def archived(html):
+    """Whether the page of a listing says that it has been removed.
+
+    The answer is 200 all the same. The words on the page are no help: "the
+    listing is out of date" is also a reason to complain about a live one.
+    """
+    listing = (_extract_state(html) or {}).get("listing") or {}
+    realty = (listing.get("data") or {}).get("realty") or {}
+    return bool(realty.get("is_delete") or realty.get("isArchive"))
+
+
 def fetch_page(session, rooms, page):
     """(listings, how many there are in total)"""
     base = ROOMS_CATALOG if rooms == ROOM else CATALOG.format(rooms=rooms)

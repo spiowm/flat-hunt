@@ -6,7 +6,7 @@ import threading
 import pytest
 from curl_cffi import requests as http
 
-from flathunt import dimria, lun, net, olx
+from flathunt import alive, dimria, lun, net, olx
 
 
 class Site:
@@ -305,3 +305,19 @@ def test_the_site_says_how_long_to_wait(ask):
     assert ask(answer(b"429 Too Many Requests", b"Retry-After: 20\r\n"), OK) == ("ok", [20])
     with pytest.raises(http.exceptions.HTTPError):
         ask(answer(b"503 Service Unavailable", b"Retry-After: 3600\r\n"), OK)
+
+
+# --------------------------------------------------------------------------
+# Whether a listing is still there
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("realty", "expected"), [
+    ({"status": "archive", "is_delete": 1, "isArchive": True, "isActive": False}, False),
+    ({"isArchive": False}, True),
+    (None, True),
+])
+def test_a_removed_dimria_listing_answers_200(monkeypatch, realty, expected):
+    state = {"listing": {"data": {"realty": realty}, "complainsList": {"4": {"1": "Оголошення неактуальне"}}}}
+    page = Answer(f"<script>{dimria.STATE_KEY}{json.dumps(state)};</script>")
+    monkeypatch.setattr(alive.http, "get", lambda *_, **__: page)
+    assert alive.check("https://dom.ria.com/uk/realty-orenda-35281380.html") is expected
