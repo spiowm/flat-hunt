@@ -26,6 +26,7 @@ from aiogram.types import (
     Location,
     Update,
     User,
+    Voice,
 )
 from aiogram.types import Message as TelegramMessage
 
@@ -764,3 +765,10 @@ def test_the_same_button_twice_is_not_a_failure(env, conn, cfg):
 
     asyncio.run(talk())             # the fixture looks for apologies
     assert "Сховано" in env.chat(1001).messages[-1].text
+
+
+def test_a_voice_message_is_not_met_with_silence(env, conn):
+    ready(conn)
+    voice = Voice(file_id="x", file_unique_id="x", duration=3)
+    asyncio.run(person(env).send(None, fields={"voice": voice}))
+    assert "лише текст" in last_text(env)

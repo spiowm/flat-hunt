@@ -469,6 +469,12 @@ async def typed(message, conn, cfg, user, prefs):
     await _show(message, "walk", flow, conn, cfg, user, prefs)
 
 
+@router.message(F.voice | F.video_note | F.sticker | F.photo | F.video | F.document | F.audio | F.contact)
+async def not_text(message, conn, user):
+    store.log_event(conn, user["chat_id"], "unknown_message", kind=message.content_type)
+    await message.answer("Розумію лише текст, геопозицію й кнопки 👇", reply_markup=screens.main_menu())
+
+
 # --------------------------------------------------------------------------
 # Lists and listings
 # --------------------------------------------------------------------------
