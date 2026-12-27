@@ -65,7 +65,7 @@ DISTRICT_REACH_KM = 4.0
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()          # the bot and the collector geocode from two threads
-_last_request = [0.0]
+_next_request = {}                # server -> when it may be asked again
 
 
 def haversine(lat1, lon1, lat2, lon2):
@@ -215,7 +215,7 @@ class Unavailable(Exception):
 
 def _ask_nominatim(query, cfg):
     """Answers inside the city as (lat, lon, display name)."""
-    _throttle(cfg)
+    _throttle(cfg, "nominatim")
     a, b, c, d = LVIV_BBOX
     try:
         # Without the box the first answer to "вулиця Стрийська, Львів" is a
@@ -318,13 +318,17 @@ def _user_agent(cfg):
     return f"flat-hunt/1.0 ({contact})" if contact else "flat-hunt/1.0"
 
 
-def _throttle(cfg):
-    """Both public servers ask for no more than one request a second."""
+def _throttle(cfg, server):
+    """Every public server asks for no more than one request a second.
+
+    The turn is taken under the lock and waited for outside it, each server has
+    its own: a person looking for a place does not stand behind the collector,
+    which asks about addresses for minutes.
+    """
     with _lock:
-        wait = cfg["geo"]["min_interval"] - (time.time() - _last_request[0])
-        if wait > 0:
-            time.sleep(wait)
-        _last_request[0] = time.time()
+        turn = max(time.monotonic(), _next_request.get(server, 0))
+        _next_request[server] = turn + cfg["geo"]["min_interval"]
+    time.sleep(max(0, turn - time.monotonic()))
 
 
 def _route_key(lat, lon, to_lat, to_lon):
@@ -345,7 +349,7 @@ def walk_route(conn, lat, lon, to_lat, to_lon, cfg):
     if cached is not None:
         return int(cached[0]) if cached[0] is not None else None
 
-    _throttle(cfg)
+    _throttle(cfg, "osrm")
     try:
         r = requests.get(OSRM.format(lon1=lon, lat1=lat, lon2=to_lon, lat2=to_lat),
                          params={"overview": "false"},
@@ -591,7 +595,7 @@ def find_place(text, cfg):
     if len(query) < 3:
         return None
     for ask in (_photon, _nominatim):
-        _throttle(cfg)
+        _throttle(cfg, ask.__name__.strip("_"))
         try:
             found = ask(query, cfg)
         except Exception as exc:

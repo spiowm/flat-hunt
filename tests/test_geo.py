@@ -1,4 +1,6 @@
 """Where the flat is: reading an address, finding its point, finding a place for a person."""
+import threading
+import time
 
 import pytest
 
@@ -204,3 +206,16 @@ def test_a_broken_answer_is_not_a_missing_street(conn, cfg, monkeypatch, payload
     with pytest.raises(geo.Unavailable):
         geo.geocode(conn, "Наукова", None, cfg)
     assert conn.execute("SELECT count(*) FROM geocache").fetchone()[0] == 0
+
+
+def test_a_person_does_not_stand_behind_the_collector(cfg, monkeypatch):
+    """One queue for all servers made a person wait for the turn of the collector."""
+    cfg["geo"]["min_interval"] = 0.3
+    monkeypatch.setattr(geo, "_next_request", {})
+    for _ in range(3):
+        threading.Thread(target=geo._throttle, args=(cfg, "nominatim"), daemon=True).start()
+    started = time.monotonic()
+    geo._throttle(cfg, "photon")
+    assert time.monotonic() - started < 0.2
+    geo._throttle(cfg, "nominatim")
+    assert time.monotonic() - started >= 0.8, "the pace of one server is still kept"
