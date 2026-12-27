@@ -52,7 +52,7 @@ flowchart LR
     M --> W([Mini App])
 ```
 
-One process runs the bot, the web app and the collector. Every ten minutes it reads the newest page of each list, and every three hours the complete lists, which is the only way to notice what has been taken down. Each source has a pace of its own, and one that refuses is left alone for a while without disturbing the others. A complete pass over Lviv is about 3,700 listings in six minutes.
+One process runs the bot, the web app and the collector. Every ten minutes it reads the newest page of each list, and every three hours the complete lists, which is the only way to notice what has been taken down. Each source has a pace of its own, and one that refuses is left alone for a while without disturbing the others. A complete pass over Lviv is about 3,700 listings in seven minutes.
 
 - **Facts and opinions are separate.** A row in `ads` holds only what is true for everybody. How well a flat fits is computed for each person from their preferences, so one pass serves any number of people. [`match.py`](flathunt/match.py) · [`prefs.py`](flathunt/prefs.py)
 - **Junk goes first.** Under "flats" people post storage units, dormitories, daily rent and rooms in shared flats. [`config.yaml`](config.yaml)
