@@ -159,3 +159,19 @@ TEXT = "Пропонуємо в оренду простору квартиру �
 ])
 def test_one_description_on_one_floor_is_one_flat(conn, a, b, cards):
     assert _shown_together(conn, {"description": TEXT} | a, {"description": TEXT.upper()} | b) == cards
+
+
+@pytest.mark.parametrize("data", [
+    [1], None, "x", 5,
+    {"quality": []}, {"household": {}}, {"schedule": None},
+    {"rooms": [1.0]}, {"rooms": [True]}, {"rooms": [[1]]}, {"rooms": "12"}, {"districts": ["Галицький", {}]},
+    {"price_max": float("nan")}, {"price_max": float("inf")}, {"price_max": True}, {"place_lat": "49.8"},
+])
+def test_preferences_out_of_range_are_refused(data):
+    with pytest.raises(ValueError):
+        Prefs.clean(data)
+
+
+def test_preferences_are_put_in_order():
+    prefs = Prefs.clean({"rooms": [2, 1, 2], "price_min": 20000, "price_max": 9000, "max_walk": 30})
+    assert (prefs.rooms, prefs.price_min, prefs.price_max, prefs.max_walk) == ([1, 2], 9000, 20000, None)

@@ -76,6 +76,9 @@ class Prefs:
 
         The page is ours, but the request can come from anywhere.
         """
+        if not isinstance(data, dict):
+            raise ValueError("preferences")
+
         def number(key, low, high, kind=int):
             value = data.get(key)
             if value is None:
@@ -86,13 +89,13 @@ class Prefs:
 
         def one_of(key, allowed, default):
             value = data.get(key, default)
-            if value not in allowed:
+            if not isinstance(value, str) or value not in allowed:
                 raise ValueError(key)
             return value
 
         def some_of(key, allowed):
             value = data.get(key) or []
-            if not isinstance(value, list) or any(isinstance(v, bool) or v not in allowed for v in value):
+            if not isinstance(value, list) or any(type(v) not in (int, str) or v not in allowed for v in value):
                 raise ValueError(key)
             return sorted(set(value))
 
