@@ -230,6 +230,23 @@ def test_nothing_to_look_for(cfg, monkeypatch, text):
     assert geo.find_place(text, cfg) is None
 
 
+@pytest.mark.parametrize("down", [(), ("photon",), ("nominatim",), ("photon", "nominatim")])
+def test_no_such_place_is_said_only_when_both_have_answered(cfg, monkeypatch, down):
+    """During an outage a person read that there is no such address in Lviv."""
+    def get(url, **kwargs):
+        server = "photon" if "photon" in url else "nominatim"
+        if server in down:
+            raise OSError("timeout")
+        return Answer({"features": []} if server == "photon" else [])
+
+    monkeypatch.setattr(geo.requests, "get", get)
+    if down:
+        with pytest.raises(geo.Unavailable):
+            geo.find_place("Вигадана 7", cfg)
+    else:
+        assert geo.find_place("Вигадана 7", cfg) is None
+
+
 def test_a_person_does_not_stand_behind_the_collector(cfg, monkeypatch):
     """One queue for all servers made a person wait for the turn of the collector."""
     cfg["geo"]["min_interval"] = 0.3

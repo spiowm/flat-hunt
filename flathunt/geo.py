@@ -592,7 +592,12 @@ def _nominatim(query, cfg):
 
 
 def find_place(text, cfg):
-    """(name, lat, lon) for an address or a landmark typed by a person, or None."""
+    """(name, lat, lon) for an address or a landmark typed by a person.
+
+    None means that both geocoders know no such place. When one of them did not
+    answer and the other found nothing, it is Unavailable: Photon does not know
+    many buildings and Nominatim many landmarks, so neither can say no alone.
+    """
     if point := next(filter(None, (p.search(unquote(text)) for p in POINT_RES)), None):
         lat, lon = map(float, point.groups())
         return ("моя точка", lat, lon) if in_lviv(lat, lon) else None
@@ -604,13 +609,17 @@ def find_place(text, cfg):
             return place
     if len(query) < 3:
         return None
+    silent = None
     for ask in (_photon, _nominatim):
         _throttle(cfg, ask.__name__.strip("_"))
         try:
             found = ask(query, cfg)
         except Exception as exc:
-            log.warning("%s failed: %s", ask.__name__, type(exc).__name__)
+            silent = type(exc).__name__
+            log.warning("%s failed: %s", ask.__name__, silent)
             continue
         if found:
             return found
+    if silent:
+        raise Unavailable(silent)
     return None
