@@ -250,7 +250,13 @@ def _query(kind, name, house=None):
 def geocode(conn, name, house, cfg, kind="вулиця"):
     """The point of a street or of a house on it, None when there is no such."""
     found = _search(conn, _query(kind, name, house), cfg)
-    return found and found[:2]
+    # A house the map does not know is answered with the middle of the street,
+    # which used to be shown as the exact address
+    if found is None or (house and not any(
+            _same_house(re.match(r"\d+", house).group(), part.strip()) for part in found[2].split(","))):
+        return None
+    return found[0], found[1]
+
 
 def district_conflict(conn, query, olx_district):
     """Nominatim sometimes picks the wrong house on a long street.
@@ -392,6 +398,20 @@ def district_point(conn, district, cfg):
     return found and found[:2]
 
 
+def _misplaced(conn, query, point, ad, cfg):
+    """Whether the geocoder took a namesake at the other end of the city.
+
+    A district mismatch alone proves nothing: the boundaries in OpenStreetMap
+    and OLX do not match, and central streets on the border trigger false
+    alarms. So a mismatch counts only when the point is also far from the
+    centre of the district the seller named.
+    """
+    if not district_conflict(conn, query, ad.get("district")):
+        return False
+    centre = district_point(conn, ad.get("district"), cfg)
+    return bool(centre) and haversine(*centre, *point) > DISTRICT_REACH_KM
+
+
 def locate(conn, ad, cfg):
     """Fill in street/lat/lon for a listing. Modifies ad in place."""
     # LUN and DIM.RIA return the coordinates of the building itself.
@@ -414,64 +434,48 @@ def locate(conn, ad, cfg):
             ad["street_conf"] = "вул"
         return ad
 
-    if ad.get("street") and ad.get("street_kind"):
-        # The site named the street in a field of its own, only the point is missing
-        (name, house), kind = _split_stored(ad["street"]), ad["street_kind"]
-        conf = ad.get("street_conf") or "вул"
+    by_model = bool(ad.get("street")) and (ad.get("street_conf") or "").startswith("модель")
+    if by_model or (ad.get("street") and ad.get("street_kind")):
+        # The site named the street in a field of its own, or the model read it
+        # where the regex had failed. Only the point is missing
+        (name, house), kind = _split_stored(ad["street"]), ad.get("street_kind") or "вулиця"
     else:
-        name, house, conf, kind = extract_street(ad.get("title"), ad.get("description"))
-
-    if name:
-        ad["street"] = f"{name}, {house}" if house else name
-        ad["street_conf"] = ("вул+буд" if house else conf)
-    else:
-        # The regex failed, but the model's description parsing may have
-        # found the address, and it is already in the street field. Cases
-        # like this are exactly why the model exists, so its result must not be ignored.
-        name, house = _split_stored(ad.get("street"))
+        name, house, _, kind = extract_street(ad.get("title"), ad.get("description"))
         if not name:
-            ad["street"] = None
-            ad["street_conf"] = None
-            return _district_fallback(conn, ad, cfg)
-        kind = "вулиця"
-
+            name, house = _split_stored(ad.get("street"))
     if not name:
-        return ad
+        ad["street"] = ad["street_conf"] = None
+        return _district_fallback(conn, ad, cfg)
+    conf = ad["street_conf"] if by_model else "вул+буд" if house else "вул"
 
-    point = geocode(conn, name, house, cfg, kind)
+    word, _, rest = name.partition(" ")
+    if rest and word.lower() in ("вулиця", "проспект", "площа"):
+        name, kind = rest, word.lower()
 
-    # Not found: the name may be in the locative case
+    # The locative ends in "ій", and no name does
+    declined = undecline(name)
+    names = [n for n in ((declined, name) if name.endswith("ій") else (name, declined)) if n]
+    numbers = [house] if house else []
+    point, doubt = None, False
+    for number, spelling in [(n, s) for n in numbers for s in names]:
+        if point:
+            break
+        point = geocode(conn, spelling, number, cfg, kind)
+        if point and _misplaced(conn, _query(kind, spelling, number), point, ad, cfg):
+            point, doubt = None, True
     if point is None:
-        alt = undecline(name)
-        if alt:
-            point = geocode(conn, alt, house, cfg, kind)
-            if point is None and house:
-                point = geocode(conn, alt, None, cfg, kind)
-            if point is not None:
-                name = alt
-                ad["street"] = f"{alt}, {house}" if house else alt
+        conf = "сумнівно" if doubt else "вул"
+    for spelling in names:
+        if point:
+            break
+        point = geocode(conn, spelling, None, cfg, kind)
+        if point and _misplaced(conn, _query(kind, spelling), point, ad, cfg):
+            point = None
 
-    # The district cross-check is needed not only for the house number:
-    # a long street with a namesake at the other end of the city gives the
-    # same miss, "Шевченка" without a number was found in Riasne.
-    #
-    # But a district mismatch alone proves nothing: the boundaries in
-    # OpenStreetMap and OLX do not match, and central streets on the border
-    # trigger false alarms. So a mismatch counts only when the point is also
-    # far from the centre of the district the seller named.
-    if point is not None and district_conflict(conn, _query(kind, name, house), ad.get("district")):
-        centre = district_point(conn, ad.get("district"), cfg)
-        if centre and haversine(*centre, *point) > DISTRICT_REACH_KM:
-            ad["street_conf"] = "сумнівно"
-            point = geocode(conn, name, None, cfg, kind) if house else None
-
-    if point is None and house:
-        point = geocode(conn, name, None, cfg, kind)
-        if point and ad["street_conf"] != "сумнівно":
-            ad["street_conf"] = "вул"
+    ad["street"] = f"{names[0]}, {house}" if house else names[0]
+    ad["street_conf"] = conf
     if point is None:
         return _district_fallback(conn, ad, cfg)
-
     ad["lat"], ad["lon"] = point
     return ad
 

@@ -4,6 +4,8 @@ import pytest
 
 from flathunt import geo
 
+from .conftest import base_ad
+
 
 class Answer:
     def __init__(self, payload):
@@ -136,6 +138,24 @@ def test_the_geocoder_is_asked_inside_the_city(conn, cfg, nominatim):
     assert asked[0]["bounded"] == 1 and "Україна" not in asked[0]["q"]
     west, south, east, north = map(float, asked[0]["viewbox"].split(","))
     assert west < 24.03 < east and south < 49.84 < north
+
+
+def test_a_street_instead_of_a_house_is_not_an_exact_address(conn, cfg, nominatim):
+    """The middle of the street came as the answer and was shown as the building."""
+    known, _ = nominatim
+    known["вулиця Трускавецька, 115, Львів"] = [hit(49.8011, 23.9817, "Трускавецька вулиця")]
+    known["вулиця Трускавецька, Львів"] = [hit(49.8011, 23.9817, "Трускавецька вулиця")]
+    ad = base_ad(title="вул. Трускавецька, 115")
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["street"], ad["street_conf"]) == (49.8011, "Трускавецька, 115", "вул")
+
+
+def test_a_building_found_later_is_no_longer_a_district(conn, cfg, nominatim):
+    known, _ = nominatim
+    known["вулиця Наукова, 7, Львів"] = [hit(49.80, 24.0, "7, Наукова вулиця")]
+    ad = base_ad(title="Здам", street="Наукова, 7", street_kind="вулиця", street_conf="район")
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["street_conf"]) == (49.80, "вул+буд")
 
 
 @pytest.mark.parametrize("payload", [{"error": "busy"}, ValueError("not json"), [{"lat": "x", "lon": "y"}], None])
