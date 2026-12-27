@@ -583,3 +583,22 @@ def test_lun_photo_categories_are_translated():
     card = {"images": [{"category": c} for c in
                        ("stairout", "hallway", "corridor", "layout", "room", "equipment", "kitchen", "xyz")]}
     assert lun.photo_rooms(card) == ["під'їзд", "коридор", "план", "кімната", "техніка", "кухня"]
+
+
+# --------------------------------------------------------------------------
+# Words taken out of their sentence
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,expected", [
+    ("Кімнати ізольовані. Санвузол суміжний з ванною", layout.YES),
+    ("Закрита непрохідна територія, 2 ізольовані кімнати", layout.YES),
+    ("Дві кімнати, cанвузол: суміжний, балкон", None),
+    ("Вигоди суміжні (ванна)", None),
+    ("Кімнати суміжно-ізольовані", None),
+    ("Санвузол суміжний. Кімнати прохідні", layout.NO),
+    ("Кімнати суміжні, санвузол роздільний", layout.NO),
+    ("Кімнати прохідні, вигоди роздільні", layout.NO),
+])
+def test_an_adjoining_bathroom_is_not_a_walk_through_room(text, expected):
+    """Every second flat marked as walk-through was marked for its bathroom."""
+    assert layout.status(base_ad(rooms=2, description=text)) == expected

@@ -28,10 +28,17 @@ old Khrushchev-era block. Above the threshold about eight in ten are
 isolated. Two-room flats show no such pattern, so the area guess is made
 only for three-room flats and is honestly marked as a guess.
 """
+import re
 
 # Values of the OLX "Планування" (layout) field
 SEPARATE_WORDS = ("роздільн", "ізольован", "двосторонн")
 JOINED_WORDS = ("суміжн", "прохідн", "смежн", "вагончик", "трамвайчик")
+# "Санвузол суміжний" is a bathroom with a toilet in it, "непрохідна територія"
+# a closed yard: two thirds of the flats found by these words were not walk-through
+NOT_ROOMS = re.compile(
+    r"\b(?:[сc]ан\w*вуз|с/[ву]|вигод|вбиральн|ванн|туалет|душ)\w*[^.;,\n•]{0,20}(?:суміжн|смежн)\w*"
+    r"|(?:суміжн|смежн)\w*[^.;,\n•]{0,12}?\b(?:[сc]ан\w*вуз|с/[ву]|вигод|ванн|туалет)\w*"
+    r"|непрохідн\w*|(?:суміжн|смежн)\w*[\s-]*(?:ізольован|роздільн)\w*")
 # "Вільне планування" (open plan) is an empty shell without walls, not ready rooms
 OPEN_PLAN = ("вільне планування", "відкрите планування")
 
@@ -62,7 +69,7 @@ def status(ad, cfg=None):
     if any(w in layout for w in SEPARATE_WORDS):
         return YES
 
-    text = _text(ad)
+    text = NOT_ROOMS.sub(" ", _text(ad))
     if any(w in text for w in JOINED_WORDS):
         return NO
     if any(w in text for w in SEPARATE_WORDS):
