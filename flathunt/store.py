@@ -259,6 +259,18 @@ MISS_LIMIT = 2
 DEAD = 1000
 
 
+def mark_seen(conn, collector, seen_ids):
+    """Bring back what a source shows again, whether or not its list was read to the end."""
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY)")
+    conn.execute("DELETE FROM seen")
+    conn.executemany("INSERT OR IGNORE INTO seen VALUES (?)", [(i,) for i in seen_ids])
+    # LUN keeps listing what the original site has removed, so a dead link stays
+    # dead there. On the site itself a listing really can be opened again.
+    revivable = DEAD if collector == "lun" else DEAD + 1
+    conn.execute("UPDATE ads SET misses = 0 WHERE id IN (SELECT id FROM seen) AND ifnull(misses, 0) < ?",
+                 (revivable,))
+
+
 def mark_missing(conn, collector, rooms, seen_ids):
     """Count a miss for listings that have disappeared from the results.
 
@@ -270,17 +282,9 @@ def mark_missing(conn, collector, rooms, seen_ids):
     One network error must not hide half the database either, so a listing is
     gone only after two consecutive misses, and an empty crawl counts nothing.
     """
-    seen_ids = list(seen_ids)
     if not seen_ids:
         return 0
-    conn.execute("CREATE TEMP TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY)")
-    conn.execute("DELETE FROM seen")
-    conn.executemany("INSERT OR IGNORE INTO seen VALUES (?)", [(i,) for i in seen_ids])
-    # LUN keeps listing what the original site has removed, so a dead link stays
-    # dead there. On the site itself a listing really can be opened again.
-    revivable = DEAD if collector == "lun" else DEAD + 1
-    conn.execute("UPDATE ads SET misses = 0 WHERE id IN (SELECT id FROM seen) AND ifnull(misses, 0) < ?",
-                 (revivable,))
+    mark_seen(conn, collector, seen_ids)
     scope = [f"{collector}:%", rooms]
     conn.execute(
         """UPDATE ads SET misses = ifnull(misses, 0) + 1

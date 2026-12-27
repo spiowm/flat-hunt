@@ -108,7 +108,11 @@ def crawl(conn, cfg, only=None):
                 if found.complete and store.shrunk(conn, name, rooms, len(found.ads)):
                     log.warning("%s/%s: only %d listings, not counted as the whole list", name, rooms, len(found.ads))
                     found.complete = False
-                gone = store.mark_missing(conn, name, rooms, found.live) if found.complete else 0
+                gone = 0
+                if found.complete:
+                    gone = store.mark_missing(conn, name, rooms, found.live)
+                else:
+                    store.mark_seen(conn, name, found.live)
                 conn.commit()
                 store.log_run(conn, name, len(found.ads), fresh, time.monotonic() - started,
                               f"rooms={rooms}{' full' if found.complete else ''}")

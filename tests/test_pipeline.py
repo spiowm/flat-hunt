@@ -2,8 +2,9 @@
 import pytest
 
 from flathunt import pipeline, risk, store
+from flathunt.found import Found
 
-from .conftest import put
+from .conftest import base_ad, put
 
 
 @pytest.fixture()
@@ -51,3 +52,29 @@ def test_what_people_do_while_the_market_is_judged_is_kept(conn, cfg, during):
     assert store.get_ad(conn, "lun:1")["dup_of"] == "olx:1"
     assert store.reactions(conn, 1) == {"olx:1": "like"}, "a saved copy follows the flat"
     assert store.get_ad(conn, "olx:2")["misses"] == store.DEAD
+
+
+def site(*ads, complete=False):
+    """A source that returns these listings on the list of one-room flats."""
+    class Site:
+        @staticmethod
+        def collect(rooms, cfg, conn, deep):
+            return Found([dict(ad) for ad in ads] if rooms == 1 else [], complete)
+    return Site
+
+
+def test_a_listing_that_came_back_is_shown_again(conn, cfg, monkeypatch):
+    """relviv is never read to the end, and only a complete list used to bring
+    anything back: a flat bumped to the first page after ten days stayed hidden."""
+    cfg["sources"] = {"x": {"deep": False, "keep_days": 10}}
+    monkeypatch.setattr(pipeline, "SOURCES", {"x": site(base_ad(id="x:1", photos=5))})
+    put(conn, id="x:1", photos=5, misses=0)
+    store.react(conn, 1, "x:1", "gone")
+    conn.execute("UPDATE ads SET last_seen = '2020-01-01T00:00:00+00:00'")
+    store.forget_unseen(conn, "x", 10)
+    assert not store.live_ads(conn)
+
+    pipeline.crawl(conn, cfg)
+    pipeline.judge(conn, cfg)
+    assert [r["id"] for r in store.live_ads(conn)] == ["x:1"]
+    assert store.reactions(conn, 1) == {"x:1": "like"}
