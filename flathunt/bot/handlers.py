@@ -6,7 +6,7 @@ import re
 from contextlib import contextmanager, suppress
 
 from aiogram import BaseMiddleware, F, Router
-from aiogram.enums import ChatType
+from aiogram.enums import ChatAction, ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import KICKED, MEMBER, ChatMemberUpdatedFilter, Command, CommandStart
 from aiogram.types import CallbackQuery, ChatMemberUpdated, InputMediaPhoto, Message
@@ -430,25 +430,37 @@ async def typed(message, conn, cfg, user, prefs):
     step, _, flow = (user["awaiting"] or "").partition(":")
     if step == "budget":
         dollar = (await asyncio.to_thread(lun.rates))["usd"] if DOLLARS.search(message.text) else 1
-        parsed = parse_budget(message.text, dollar)
-        if not parsed:
+        found = parse_budget(message.text, dollar)
+    elif step == "place":
+        with suppress(TelegramAPIError):
+            await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+        found = await asyncio.to_thread(geo.find_place, message.text, cfg)
+    else:
+        store.log_event(conn, user["chat_id"], "unknown_text")
+        return await message.answer("Користуйся кнопками внизу 👇", reply_markup=screens.main_menu())
+
+    # An address is looked up for seconds, and a button pressed meanwhile counts too
+    user = store.get_user(conn, user["chat_id"])
+    if user is None:
+        return None
+    prefs = Prefs.loads(user["prefs"])
+    if step == "budget":
+        if not found:
             return await message.answer("Не можу розібрати суму. Напиши, наприклад, <code>17500</code> "
                                         "або <code>10000-17500</code>.")
-        prefs.price_min, prefs.price_max = parsed
+        prefs.price_min, prefs.price_max = found
         store.log_event(conn, user["chat_id"], "budget_typed", price_max=prefs.price_max)
         return await _next_after(message, "place" if flow == ONBOARDING else "budget",
                                  flow, conn, cfg, user, prefs)
-    if step == "place":
-        found = await asyncio.to_thread(geo.find_place, message.text, cfg)
-        store.log_event(conn, user["chat_id"], "place", how="typed", found=bool(found))
-        if not found:
-            return await message.answer("Не знаходжу такої адреси у Львові. Напиши вулицю з номером, "
-                                        "наприклад <code>Наукова 7</code>, або надішли геопозицію.")
-        _set_place(prefs, *found)
+    store.log_event(conn, user["chat_id"], "place", how="typed", found=bool(found))
+    if not found:
+        return await message.answer("Не знаходжу такої адреси у Львові. Напиши вулицю з номером, "
+                                    "наприклад <code>Наукова 7</code>, або надішли геопозицію.")
+    _set_place(prefs, *found)
+    _save(conn, cfg, user, prefs)
+    with suppress(TelegramAPIError):            # only shows what has been found
         await message.answer_location(found[1], found[2])
-        return await _next_after(message, "walk", flow, conn, cfg, user, prefs)
-    store.log_event(conn, user["chat_id"], "unknown_text")
-    await message.answer("Користуйся кнопками внизу 👇", reply_markup=screens.main_menu())
+    await _show(message, "walk", flow, conn, cfg, user, prefs)
 
 
 # --------------------------------------------------------------------------

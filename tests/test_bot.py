@@ -1,5 +1,6 @@
 """Conversations with the bot against a fake Telegram, without network."""
 import asyncio
+import threading
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
@@ -8,6 +9,8 @@ from aiogram.methods import (
     DeleteMessage,
     EditMessageMedia,
     EditMessageReplyMarkup,
+    SendChatAction,
+    SendLocation,
     SendMediaGroup,
     SendMessage,
     SendPhoto,
@@ -352,6 +355,36 @@ def test_a_budget_in_dollars_becomes_hryvnias(env, conn):
 
     asyncio.run(talk())
     assert (saved_prefs(conn).price_min, saved_prefs(conn).price_max) == (18000, 22500)
+
+
+def test_a_choice_made_while_an_address_is_looked_up_is_not_undone(env, conn, monkeypatch):
+    ready(conn)
+    looking = threading.Event()
+
+    def slowly(text, cfg):
+        looking.wait(2)
+        return "Наукова, 7", 49.81, 24.0
+
+    monkeypatch.setattr(geo, "find_place", slowly)
+    env.on(SendLocation).raises(TelegramBadRequest, "Bad Request: not enough rights")       # and it is no reason to forget
+
+    async def talk():
+        user = person(env)
+        await user.send("/settings")
+        await user.click(Go(to="place").pack())
+        address = asyncio.ensure_future(user.send("Наукова 7"))
+        async with asyncio.timeout(2):
+            while not env.calls.count(SendChatAction):
+                await asyncio.sleep(0)
+        await user.send("/settings")
+        await user.click(Go(to="extras").pack())
+        await user.click(Pick(step="extras", value="pets", flow=EDITING).pack())
+        looking.set()
+        await address
+
+    asyncio.run(talk())
+    assert (saved_prefs(conn).pets, saved_prefs(conn).place_name) == (True, "Наукова, 7")
+    assert "Скільки" in last_text(env)
 
 
 # --------------------------------------------------------------------------
