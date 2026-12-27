@@ -143,19 +143,24 @@ def name_districts(conn):
 
 
 def share_accounts(conn):
-    """Tell LUN copies of OLX listings who posted them.
+    """Tell LUN copies of OLX listings what only the original knows: who posted
+    it and when.
 
     LUN does not give the seller's account, so a copy of a listing hidden for
     its two-day-old account was shown as an ordinary flat: 126 copies walked
-    around the main fraud check this way.
+    around the main fraud check this way. It also dates a listing by the day it
+    met it, and thirty agency listings bumped for years came back as new ones.
     """
-    known = {store.norm_url(r["url"]): r for r in conn.execute(
-        "SELECT url, user_id, user_created FROM ads WHERE id LIKE 'olx:%' AND user_created IS NOT NULL")}
-    for row in conn.execute("SELECT id, url FROM ads WHERE source = 'olx.ua' AND user_created IS NULL").fetchall():
-        original = known.get(store.norm_url(row["url"]))
-        if original:
-            conn.execute("UPDATE ads SET user_id = ?, user_created = ? WHERE id = ?",
-                         (original["user_id"], original["user_created"], row["id"]))
+    originals = {store.norm_url(r["url"]): r for r in conn.execute(
+        "SELECT url, user_id, user_created, created_time FROM ads WHERE id LIKE 'olx:%'")}
+    for row in conn.execute("SELECT id, url FROM ads WHERE source = 'olx.ua'").fetchall():
+        original = originals.get(store.norm_url(row["url"]))
+        if not original:
+            continue
+        conn.execute(
+            """UPDATE ads SET user_id = ifnull(?, user_id), user_created = ifnull(?, user_created),
+                              created_time = ifnull(?, created_time) WHERE id = ?""",
+            (original["user_id"], original["user_created"], original["created_time"], row["id"]))
     conn.commit()
 
 
@@ -171,9 +176,9 @@ def judge(conn, cfg):
 
 
 def _judge(conn, cfg):
+    share_accounts(conn)                   # first: the date decides how long it has been listed
     store.refresh_market_signals(conn)
     name_districts(conn)
-    share_accounts(conn)
     rows = [dict(r) for r in conn.execute(
         "SELECT * FROM ads WHERE ifnull(misses, 0) < ?", (store.MISS_LIMIT,))]
     per_m2 = market.survey(rows).per_m2

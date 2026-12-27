@@ -78,3 +78,21 @@ def test_a_listing_that_came_back_is_shown_again(conn, cfg, monkeypatch):
     pipeline.judge(conn, cfg)
     assert [r["id"] for r in store.live_ads(conn)] == ["x:1"]
     assert store.reactions(conn, 1) == {"x:1": "like"}
+
+
+COPY = {"id": "lun:1", "source": "olx.ua", "url": "https://www.olx.ua/d/uk/obyavlenie/x-ID1.html", "photos": 5,
+        "is_business": 1}
+
+
+def original_and_copy(conn, **original):
+    put(conn, **{"id": "olx:1", "source": "olx", "url": COPY["url"] + "?reason=x", "photos": 5,
+                 "misses": 0, "is_business": 1, "user_id": "7", "user_created": "2015-01-01T00:00:00+02:00"} | original)
+    put(conn, **COPY, misses=0, created_time=store.now())
+
+
+def test_a_copy_does_not_make_an_old_bait_new(conn, cfg):
+    """LUN dates a listing by the day it met it: thirty agency listings bumped for
+    years were hidden on OLX and shown from LUN."""
+    original_and_copy(conn, created_time="2024-01-01T00:00:00+02:00")
+    pipeline.judge(conn, cfg)
+    assert not store.live_ads(conn)
