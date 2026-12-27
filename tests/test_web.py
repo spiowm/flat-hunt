@@ -90,6 +90,24 @@ def test_list_views_reactions_and_the_hidden_tab(ask, conn):
     assert [ad["id"] for ad in liked[1]["items"]] == ["olx:2"]
 
 
+def test_button_promises_as_many_flats_as_the_list_shows(ask, conn):
+    for i, street in enumerate(("Зелена", "Наукова", "Стрийська")):
+        put(conn, id=f"olx:{i}", ext_id=str(i), url=f"https://x/{i}", street=street, photo_url=None)
+    ask(("POST", "/api/prefs", FILTERS), ("POST", "/api/ads/olx:0/react", {"kind": "hide"}),
+        ("POST", "/api/ads/olx:1/react", {"kind": "scam"}))
+    counted, listed, hidden = ask(("POST", "/api/count", FILTERS), ("GET", "/api/ads"), ("GET", "/api/ads?tab=hidden"))
+    assert counted[1]["count"] == listed[1]["total"] == 1
+    assert hidden[1]["total"] == 2, "a mistaken report can be taken back"
+
+
+def test_saved_flat_that_became_suspicious_says_so(ask, conn):
+    put(conn, id="olx:1")
+    ask(("POST", "/api/prefs", FILTERS), ("POST", "/api/ads/olx:1/react", {"kind": "like"}))
+    conn.execute("UPDATE ads SET risk_level = 'high', risk_flags = 'акаунту 2 дн.'")
+    saved = ask(("GET", "/api/ads?tab=saved"))[0][1]["items"][0]
+    assert (saved["risk_title"], saved["risk"]) == ("Схоже на шахрайство", "акаунту 2 дн.")
+
+
 def test_listing_page_is_honest_about_the_address(ask, conn):
     put(conn, id="olx:1", street="Зелена, 5", street_conf="вул+буд", lat=49.8355, lon=24.0149,
         photo_urls=["https://x/1.jpg", "https://x/2.jpg"], photos=2, url="https://x/1")
@@ -115,3 +133,12 @@ def test_health_notices_a_dead_collector(ask, conn):
     assert ask(("GET", "/health"))[0][0] == 200
     conn.execute("UPDATE runs SET ts = '2026-01-01T00:00:00+00:00'")
     assert ask(("GET", "/health"))[0][0] == 503
+
+
+def test_page_and_its_files_are_never_served_from_an_old_cache(conn, cfg):
+    async def go():
+        async with TestClient(TestServer(web.build(conn, cfg))) as client:
+            for path in ("/", "/static/app.js", "/static/app.css"):
+                r = await client.get(path)
+                assert (r.status, r.headers["Cache-Control"]) == (200, "no-cache"), path
+    asyncio.run(go())

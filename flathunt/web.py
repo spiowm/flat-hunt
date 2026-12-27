@@ -32,7 +32,10 @@ USER, PREFS = web.RequestKey("user", object), web.RequestKey("prefs", Prefs)
 async def guard(request, handler):
     """Check who is asking and turn failures into JSON."""
     if not request.path.startswith("/api/"):
-        return await handler(request)
+        response = await handler(request)
+        # Telegram keeps the page for long, and an old page breaks against a new API
+        response.headers["Cache-Control"] = "no-cache"
+        return response
     cfg, conn = request.app[CFG], request.app[CONN]
     scheme, _, raw = request.headers.get("Authorization", "").partition(" ")
     try:
@@ -54,10 +57,11 @@ async def guard(request, handler):
         return web.json_response({"error": "bad request"}, status=400)
 
 
-def _brief(ad, prefs, medians, reacted, viewed):
+def _brief(ad, prefs, prices, reacted, viewed):
     """One listing as the page needs it. Wording comes from the same place as the chat card."""
-    pro, con = cards.reasons(ad, prefs, medians)
-    compared = market.versus(ad, medians)
+    pro, con = cards.reasons(ad, prefs, prices)
+    compared = market.versus(ad, prices)
+    suspect = cards.RISK_TITLE.get(ad.get("risk_level")) if ad.get("risk_flags") else None
     exact = ad.get("street_conf") in EXACT
     return {
         "id": ad["id"], "url": ad["url"], "title": ad["title"],
@@ -70,7 +74,7 @@ def _brief(ad, prefs, medians, reacted, viewed):
         "walk": ad["walk"], "walk_exact": ad["walk_exact"],
         "owner": not ad["is_business"], "phone": cards.phone_pretty(ad["phone"]),
         "pro": pro, "con": con,
-        "risk": ad["risk_flags"] if ad.get("risk_level") in cards.RISK_TITLE else None,
+        "risk": ad["risk_flags"] if suspect else None, "risk_title": suspect,
         "market": dict(zip(("percent", "local", "usual"), compared, strict=True)) if compared else None,
         "photo": ad["photo_url"], "photos_count": ad["photos"] or 0,
         "posted": cards.posted(ad["days_listed"]),
@@ -80,24 +84,31 @@ def _brief(ad, prefs, medians, reacted, viewed):
     }
 
 
+def _shown(request, prefs):
+    """What the list shows: everything that fits except what the person has hidden."""
+    conn = request.app[CONN]
+    reacted = store.reactions(conn, request[USER]["chat_id"])
+    return [ad for ad in delivery.matches(conn, request.app[CFG], prefs) if reacted.get(ad["id"]) in (None, "like")]
+
+
 async def me(request):
-    conn, cfg, user, prefs = request.app[CONN], request.app[CFG], request[USER], request[PREFS]
+    conn, user, prefs = request.app[CONN], request[USER], request[PREFS]
     store.log_event(conn, user["chat_id"], "app_open")
-    medians = delivery.market_now(conn)
+    rent = delivery.market_now(conn).rent
     return web.json_response({
         "prefs": json.loads(prefs.dumps()), "ready": prefs.ready, "state": user["state"],
-        "count": len(delivery.matches(conn, cfg, prefs)),
+        "count": len(_shown(request, prefs)),
         "saved": len(store.favourites(conn, user["chat_id"])),
         "districts": DISTRICTS,
         "places": [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in screens.PLACES.values()],
-        "medians": {str(rooms): price for (rooms, district), price in medians.rent.items() if district is None},
+        "medians": {str(rooms): price for (rooms, district), price in rent.items() if district is None},
     })
 
 
 async def count(request):
     """How many flats fit filters that are not saved yet: the number on the button."""
     prefs = Prefs.clean(await request.json())
-    return web.json_response({"count": len(delivery.matches(request.app[CONN], request.app[CFG], prefs))})
+    return web.json_response({"count": len(_shown(request, prefs))})
 
 
 async def save(request):
@@ -110,7 +121,7 @@ async def save(request):
     if request[USER]["state"] in ("new", "blocked"):
         store.set_user(conn, chat_id, state="active", awaiting=None)
     delivery.remember_backlog(conn, cfg, chat_id, prefs)
-    found = len(delivery.matches(conn, cfg, prefs))
+    found = len(_shown(request, prefs))
     store.log_event(conn, chat_id, "onboarded" if first else "filters", found=found, app=True,
                     **handlers._shape(prefs))
     return web.json_response({"count": found})
@@ -119,14 +130,14 @@ async def save(request):
 async def ads(request):
     conn, cfg, chat_id, prefs = request.app[CONN], request.app[CFG], request[USER]["chat_id"], request[PREFS]
     tab, offset = request.query.get("tab", "all"), max(0, int(request.query.get("offset", 0)))
-    reacted, viewed, medians = store.reactions(conn, chat_id), store.viewed_ids(conn, chat_id), delivery.market_now(conn)
+    reacted, viewed, prices = store.reactions(conn, chat_id), store.viewed_ids(conn, chat_id), delivery.market_now(conn)
     if tab == "saved":
         found = [delivery.dress(conn, cfg, row, prefs) for row in store.favourites(conn, chat_id)]
     elif tab == "hidden":
         found = [delivery.dress(conn, cfg, store.get_ad(conn, ad_id), prefs)
-                 for ad_id, kind in reacted.items() if kind == "hide"]
+                 for ad_id, kind in reacted.items() if kind != "like"]
     else:
-        found = [ad for ad in delivery.matches(conn, cfg, prefs) if reacted.get(ad["id"]) in (None, "like")]
+        found = _shown(request, prefs)
         if tab == "new":
             found = [ad for ad in found if ad["id"] not in viewed]
     if request.query.get("sort") == "cheap":
@@ -136,7 +147,7 @@ async def ads(request):
     # The map needs every point at once, the list is loaded as it is scrolled
     part = found if request.query.get("all") else found[offset:offset + PER_REQUEST]
     return web.json_response({"total": len(found),
-                              "items": [_brief(ad, prefs, medians, reacted, viewed) for ad in part]})
+                              "items": [_brief(ad, prefs, prices, reacted, viewed) for ad in part]})
 
 
 async def ad_page(request):
@@ -147,10 +158,9 @@ async def ad_page(request):
     alive = await delivery.verify(ad_id, cfg, prefs)
     row = store.get_ad(conn, ad_id)
     ad = delivery.dress(conn, cfg, row, prefs)
-    medians = delivery.market_now(conn)
     store.mark_sent(conn, chat_id, [ad_id], "browse")
     store.log_event(conn, chat_id, "view", ad_id)
-    full = _brief(ad, prefs, medians, store.reactions(conn, chat_id), {ad_id})
+    full = _brief(ad, prefs, delivery.market_now(conn), store.reactions(conn, chat_id), {ad_id})
     photos = json.loads(row["photo_urls"] or "[]") or ([row["photo_url"]] if row["photo_url"] else [])
     return web.json_response(full | {
         "gone": not alive, "description": row["description"], "photos": photos,
@@ -193,7 +203,7 @@ async def state(request):
 
 
 async def index(_):
-    return web.FileResponse(PAGE / "index.html", headers={"Cache-Control": "no-cache"})
+    return web.FileResponse(PAGE / "index.html")
 
 
 async def health(request):

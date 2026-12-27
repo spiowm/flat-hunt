@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<title>Оренда у Львові</title>
+<!-- Reads the launch parameters from the address, so it has to run before anything else -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body data-view="start">
+
+<!-- Icons: Lucide, ISC licence -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol>
+  <symbol id="i-hide" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98"/><path d="m15.41 6.51-6.82 3.98"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></symbol>
+  <symbol id="i-locate" viewBox="0 0 24 24"><path d="M2 12h3"/><path d="M19 12h3"/><path d="M12 2v3"/><path d="M12 19v3"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-nophoto" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M10.41 10.41a2 2 0 1 1-2.83-2.83"/><path d="M13.5 13.5 6 21"/><path d="m18 12 3 3"/><path d="M3.59 3.59A2 2 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59"/><path d="M21 15V5a2 2 0 0 0-2-2H9"/></symbol>
+  <symbol id="logo" viewBox="0 0 640 640">
+    <rect width="640" height="640" rx="112" fill="#238069"/>
+    <circle cx="275" cy="285" r="158" fill="none" stroke="#fff" stroke-width="34"/>
+    <path fill="#fff" d="M153 273 275 176l122 97h-30v92h-66v-70h-52v70h-66v-92zM424 393l102 102a29 29 0 0 1-41 41L384 433z"/>
+  </symbol>
+  <symbol id="gmaps" viewBox="0 0 256 367">
+    <path fill="#34A853" d="M70.59 271.87c10.61 13.52 20.27 27.77 28.91 42.64 7.37 13.98 10.45 23.46 15.84 40.31 3.3 9.3 6.29 12.08 12.71 12.08 7 0 10.17-4.72 12.62-12.03 5.1-15.91 9.1-28.05 15.4-39.53 12.37-22.15 27.75-41.83 42.86-60.75 4.09-5.35 30.53-36.54 42.44-61.15 0 0 14.63-27.04 14.63-64.8 0-35.31-14.43-59.81-14.43-59.81l-41.55 11.13-25.23 66.45-6.24 9.16-1.25 1.66-1.66 2.08-2.91 3.32-4.17 4.16-22.46 18.31-56.17 32.43z"/>
+    <path fill="#FBBC04" d="M12.61 188.89c13.71 31.31 40.15 58.84 58.03 83l95-112.54s-13.38 17.5-37.66 17.5c-27.04 0-48.89-21.59-48.89-48.82 0-18.67 11.24-31.5 11.24-31.5l-64.49 17.28z"/>
+    <path fill="#4285F4" d="M166.71 5.79C198.26 15.96 225.26 37.32 241.6 68.81l-75.93 90.48s11.24-13.06 11.24-31.62c0-27.86-23.47-48.68-48.81-48.68-23.97 0-37.74 17.48-37.74 17.48v-57z"/>
+    <path fill="#1A73E8" d="M30.01 45.77C48.86 23.22 82.02 0 127.74 0c22.18 0 38.89 5.82 38.89 5.82L90.29 96.52H36.21z"/>
+    <path fill="#EA4335" d="M12.61 188.89S0 164.19 0 128.41c0-33.81 13.15-63.37 30.01-82.64l60.32 50.75z"/>
+  </symbol>
+</svg>
+
+<main>
+  <section id="start" class="splash"><svg class="logo big" role="img" aria-label="Завантаження"><use href="#logo"/></svg></section>
+  <section id="feed" class="view" aria-label="Пошук" hidden></section>
+  <section id="map" class="view" aria-label="Мапа" hidden></section>
+  <section id="saved" class="view" aria-label="Обране" hidden></section>
+  <section id="filters" class="view" aria-label="Фільтри" hidden></section>
+  <section id="ad" class="view" aria-label="Квартира" hidden></section>
+</main>
+
+<nav id="tabs" aria-label="Розділи" hidden>
+  <button type="button" data-tab="feed"><svg class="icon"><use href="#i-search"/></svg><span>Пошук</span></button>
+  <button type="button" data-tab="map"><svg class="icon"><use href="#i-map"/></svg><span>Мапа</span></button>
+  <button type="button" data-tab="saved"><svg class="icon"><use href="#i-heart"/></svg><span>Обране</span><b id="saved-count" hidden></b></button>
+  <button type="button" data-tab="filters"><svg class="icon"><use href="#i-sliders"/></svg><span>Фільтри</span></button>
+</nav>
+
+<div id="toast" role="status" hidden></div>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+
+<noscript>Для роботи застосунку потрібен JavaScript.</noscript>
+</body>
+</html>
