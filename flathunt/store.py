@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -185,6 +186,35 @@ def _add_columns(conn):
 
 def columns(conn, table="ads"):
     return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+@contextmanager
+def draft(conn):
+    """A copy in memory to work on for long. What has changed in `ads` is then
+    written back in one go.
+
+    Judging takes seconds and passes through states nobody should see: scams not
+    marked yet, copies not merged. In place it also rewrote every listing on every
+    pass, 23 MB each time, and kept the bot waiting for its turn to write.
+    """
+    work = sqlite3.connect(":memory:")
+    work.row_factory = sqlite3.Row
+    try:
+        conn.backup(work)
+        before = {row["id"]: row for row in work.execute("SELECT * FROM ads")}
+        yield work
+        changes = {}             # gathered first: the first write locks the others out
+        for row in map(dict, work.execute("SELECT * FROM ads")):
+            old = before[row["id"]]
+            if changed := {k: v for k, v in row.items() if v != old[k]}:
+                changes[row["id"]] = changed
+        for ad_id, changed in changes.items():
+            conn.execute(f"UPDATE ads SET {', '.join(f'{k} = ?' for k in changed)} WHERE id = ?",
+                         [*changed.values(), ad_id])
+        follow_copies(conn)      # here too: somebody may have saved a flat in the meantime
+        conn.commit()
+    finally:
+        work.close()
 
 
 def upsert(conn, ad):

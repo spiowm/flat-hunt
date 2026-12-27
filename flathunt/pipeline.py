@@ -164,6 +164,11 @@ def judge(conn, cfg):
     matters: listing age, model data and photo hashes appear only after the
     listing was first saved.
     """
+    with store.draft(conn) as work:
+        _judge(work, cfg)
+
+
+def _judge(conn, cfg):
     store.refresh_market_signals(conn)
     name_districts(conn)
     share_accounts(conn)
