@@ -7,7 +7,7 @@ ENV PYTHONUNBUFFERED=1 \
     UV_PROJECT_ENVIRONMENT=/app/.venv \
     PATH="/app/.venv/bin:$PATH" \
     TZ=Europe/Kyiv \
-    FLAT_HUNT_DB=/data/flats.db \
+    FLAT_HUNT_DB=/data/flathunt.db \
     FLAT_HUNT_CONFIG=/app/config.yaml
 
 WORKDIR /app
@@ -22,10 +22,10 @@ RUN uv sync --locked --no-dev
 
 RUN mkdir -p /data
 VOLUME ["/data"]
+EXPOSE 8080
 
-HEALTHCHECK --interval=5m --timeout=20s --start-period=3m \
-  CMD python -c "import sqlite3,os,sys; \
-      c=sqlite3.connect(os.environ['FLAT_HUNT_DB']); \
-      sys.exit(0 if c.execute('select count(*) from runs').fetchone()[0] else 1)"
+# Answers 503 when the collector has not finished anything for too long
+HEALTHCHECK --interval=5m --timeout=20s --start-period=5m \
+  CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=15)"
 
-CMD ["flat-hunt", "watch", "--interval", "600"]
+CMD ["flat-hunt", "run"]

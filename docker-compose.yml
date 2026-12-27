@@ -3,15 +3,19 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      # Set in the Coolify UI, never committed to git
+      # Set in the hosting panel or in a local .env, never committed to git.
+      # Every variable is explained in .env.example
       TELEGRAM_TOKEN: ${TELEGRAM_TOKEN}
-      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
-      NOMINATIM_EMAIL: ${NOMINATIM_EMAIL:-}
-      MONGODB_URI: ${MONGODB_URI:-}
+      ADMIN_CHAT_ID: ${ADMIN_CHAT_ID:-}
+      WEBAPP_URL: ${WEBAPP_URL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      RIA_API_KEY: ${RIA_API_KEY:-}
-      FLAT_HUNT_DB: /data/flats.db
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      NOMINATIM_EMAIL: ${NOMINATIM_EMAIL:-}
+      LOG_DIR: /data/logs
       TZ: Europe/Kyiv
+    # The web app. A reverse proxy in front of it provides HTTPS
+    expose:
+      - "8080"
     volumes:
       - flat-hunt-data:/data
     logging:
