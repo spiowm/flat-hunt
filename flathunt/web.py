@@ -212,8 +212,8 @@ async def index(_):
 
 
 async def health(request):
-    """For the container: the collector must have finished something recently."""
-    last = request.app[CONN].execute("SELECT max(ts) ts FROM runs").fetchone()["ts"]
+    """For the container: the collector must have brought something recently."""
+    last = request.app[CONN].execute("SELECT max(ts) ts FROM runs WHERE fetched > 0").fetchone()["ts"]
     fresh = last is not None and datetime.now(UTC) - datetime.fromisoformat(last) < STALE
     return web.json_response({"last_run": last}, status=200 if fresh else 503)
 

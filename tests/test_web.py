@@ -132,7 +132,8 @@ def test_health_notices_a_dead_collector(ask, conn):
     store.log_run(conn, "olx", 10, 1)
     assert ask(("GET", "/health"))[0][0] == 200
     conn.execute("UPDATE runs SET ts = '2026-01-01T00:00:00+00:00'")
-    assert ask(("GET", "/health"))[0][0] == 503
+    store.log_run(conn, "olx", 0, 0, note="error: 403")
+    assert ask(("GET", "/health"))[0][0] == 503, "a crawl that brings nothing is not health"
 
 
 def test_page_and_its_files_are_never_served_from_an_old_cache(conn, cfg):
