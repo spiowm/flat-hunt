@@ -1,7 +1,8 @@
 """What the database keeps, forgets and survives."""
 import sqlite3
 
-from flathunt import pipeline, store
+from flathunt import geo, pipeline, store
+from flathunt.prefs import Prefs
 
 from .conftest import put
 
@@ -105,3 +106,21 @@ def test_a_text_that_replaces_a_reference_is_parsed_again(conn):
         put(conn, id=f"lun:{i}", description="Затишна квартира, є генератор")
     assert (store.get_ad(conn, "lun:1")["llm_done"], store.get_ad(conn, "lun:1")["llm_tries"]) == (0, 0)
     assert store.get_ad(conn, "lun:2")["llm_done"] == 1, "a seller who edits a word costs nothing"
+
+
+def walks(conn):
+    return {r["q"].split(">")[1] for r in conn.execute("SELECT q FROM geocache WHERE q LIKE 'foot:%'")}
+
+
+def test_a_deleted_person_leaves_no_walk_to_any_of_their_places(conn):
+    """Only the walks to the last place went, and the home typed before the
+    university stayed in the database."""
+    for chat_id, places in ((1, ((49.8123, 24.0567), (49.8355, 24.0149))), (2, ((49.8403, 24.0222),))):
+        store.touch_user(conn, chat_id)
+        for lat, lon in places:
+            store.save_prefs(conn, chat_id, Prefs(place_name="x", place_lat=lat, place_lon=lon))
+            store.geocache_put(conn, geo._route_key(49.84, 24.03, lat, lon), 20, 1.5, "osrm")
+    store.geocache_put(conn, "вулиця Наукова, Львів, Україна", 49.80, 24.01, "x")
+    store.forget_user(conn, 1)
+    assert walks(conn) == {"49.8403,24.0222"}
+    assert store.geocache_get(conn, "вулиця Наукова, Львів, Україна"), "addresses are nobody's secret"
