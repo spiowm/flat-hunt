@@ -27,15 +27,14 @@ STREET_RE = re.compile(
 # "пр. Шевченка" is an avenue in the centre, while "вул. Шевченка" runs
 # out to Riasne, an hour's walk away. The type must be kept: without it a
 # central flat was rejected as being a hundred and six minutes away.
-KIND = {"просп": "проспект", "пр.": "проспект", "площ": "площа", "пл.": "площа"}
+KIND_RE = re.compile(r"\b(?:(?P<avenue>просп\w*|пр(?:-т)?(?![\w-]))|(?P<square>площ[аі]|пл(?!\w)))", re.IGNORECASE)
 
 
 def kind_of(raw):
-    raw = raw.lower().rstrip(".")
-    for prefix, name in KIND.items():
-        if raw.startswith(prefix.rstrip(".")):
-            return name
-    return "вулиця"
+    found = KIND_RE.search(raw)
+    if not found:
+        return "вулиця"             # "Плугова вулиця" is not a square, nor "Природна" an avenue
+    return "проспект" if found.group("avenue") else "площа"
 # House number right after the name: the point is then much more precise
 HOUSE_RE = re.compile(r"\s*,?\s*(\d{1,3}[А-ЯA-Zа-яa-z]?)\b")
 
