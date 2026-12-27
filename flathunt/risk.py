@@ -29,6 +29,9 @@ CHEAP = "ціна нижча за ринок на 40%+"
 UNREAL = "ціна втричі нижча за ринок"
 
 
+LEVELS = (None, "low", "medium", "high")
+
+
 def age_days(created):
     if not created:
         return None
@@ -81,12 +84,12 @@ def flags(ad, median_price_per_m2=None):
 
 
 def mark(conn, row, flag, lvl):
-    """Add one flag to a stored listing, replacing a weaker level."""
+    """Add one flag to a stored listing. The level only goes up."""
     flags = [f for f in (row["risk_flags"] or "").split("; ") if f]
     if flag not in flags:
         flags.append(flag)
     conn.execute("UPDATE ads SET risk_flags = ?, risk_level = ? WHERE id = ?",
-                 ("; ".join(flags), lvl, row["id"]))
+                 ("; ".join(flags), max(lvl, row["risk_level"], key=LEVELS.index), row["id"]))
 
 
 def corpus_flags(conn):

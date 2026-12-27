@@ -76,6 +76,12 @@ def test_unreal_price_does_not_top_the_list(cfg):
     assert match.score(bargain, prefs, cfg) < match.score(base_ad(price=15000, photos=5), prefs, cfg)
 
 
+def test_another_flag_never_lowers_the_risk(conn):
+    put(conn, id="olx:1", risk_flags="акаунту 2 дн.", risk_level="high")
+    risk.mark(conn, store.get_ad(conn, "olx:1"), "ще щось", "medium")
+    assert store.get_ad(conn, "olx:1")["risk_level"] == "high"
+
+
 def test_neighbourhood_is_replaced_by_the_district_around_it(conn):
     assert dimria.normalize({"realty_id": 1, "district_name_uk": "Сихів"})["district"] is None
     for i in range(6):
