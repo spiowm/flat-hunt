@@ -101,7 +101,7 @@ async def start(message, conn, cfg, user, prefs):
     if prefs.ready and user["state"] != "new":
         await message.answer("Знову вітаю! Фільтри збережено.", reply_markup=screens.main_menu())
         return await _show(message, "settings", EDITING, conn, cfg, user, prefs)
-    button = screens.open_app(cfg["bot"]["webapp_url"], "⚙️ Налаштувати пошук", "#filters")
+    button = screens.open_app("⚙️ Налаштувати пошук", "#filters")
     if button:
         # The web app asks everything on one screen; the questions in the chat
         # stay for those whose Telegram cannot open it

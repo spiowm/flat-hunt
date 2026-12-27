@@ -52,9 +52,12 @@ class Act(CallbackData, prefix="a", sep="|"):
     pos: int = -1
 
 
-def open_app(url, label="🏠 Відкрити пошук", page=""):
+app_url = ""          # set once at startup, empty when there is no web app
+
+
+def open_app(label, page=""):
     """A button that opens the web app, or None when it is not configured."""
-    return InlineKeyboardButton(text=label, web_app=WebAppInfo(url=f"{url}/{page}")) if url else None
+    return InlineKeyboardButton(text=label, web_app=WebAppInfo(url=f"{app_url}/{page}")) if app_url else None
 
 
 def main_menu():
@@ -321,7 +324,10 @@ def ad_buttons(ad, prefs, liked=False, what="-", pos=-1, total=0):
     if links:
         rows.append(links)
     more = [act("⚠️ Щось не так", "report")]
-    if (ad.get("photos") or 0) > 1 and ad.get("photo_urls"):
+    details = open_app("📄 Детальніше", f"#ad={ad['id']}")
+    if details:
+        more.insert(0, details)
+    elif (ad.get("photos") or 0) > 1 and ad.get("photo_urls"):
         more.insert(0, act(f"📷 Усі фото ({min(ad['photos'], 10)})", "photos"))
     rows.append(more)
     if total > 1:

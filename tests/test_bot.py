@@ -195,6 +195,23 @@ def test_favourite_reports_a_price_drop_once(env, conn, cfg):
     assert env.calls.count(SendMessage) == 1 and "подешевшала на 1 000 ₴" in last_text(env)
 
 
+def test_web_app_buttons_appear_only_when_it_is_configured(env, conn, cfg, monkeypatch):
+    ready(conn)
+    flats(conn, 1, photos=3, photo_urls=["https://x/1.jpg", "https://x/2.jpg"])
+
+    def labels():
+        ad = delivery.dress(conn, cfg, store.get_ad(conn, "olx:0"), saved_prefs(conn))
+        return {b.text: b for row in screens.ad_buttons(ad, saved_prefs(conn)).inline_keyboard for b in row}
+
+    assert "📷 Усі фото (3)" in labels() and "📄 Детальніше" not in labels()
+    monkeypatch.setattr(screens, "app_url", "https://flats.example.com")
+    assert labels()["📄 Детальніше"].web_app.url == "https://flats.example.com/#ad=olx:0"
+
+    asyncio.run(person(env, 1002).send("/start"))
+    first = env.calls.all(SendMessage)[-1].reply_markup.inline_keyboard[0][0]
+    assert first.web_app.url == "https://flats.example.com/#filters"
+
+
 def test_two_reports_hide_a_scam_from_everybody(env, conn, cfg):
     from flathunt import pipeline
     flats(conn, 1, photos=5)

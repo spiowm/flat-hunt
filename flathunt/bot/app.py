@@ -9,7 +9,7 @@ from aiogram.types import BotCommand, LinkPreviewOptions, MenuButtonWebApp, WebA
 from aiohttp import web as aioweb
 
 from .. import pipeline, store, web
-from . import delivery, handlers
+from . import delivery, handlers, screens
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +24,7 @@ def make_bot(token):
 
 def make_dispatcher(conn, cfg):
     dp = Dispatcher()
+    screens.app_url = cfg["bot"]["webapp_url"]
     people = handlers.People(conn, cfg)
     for kind in (dp.message, dp.callback_query, dp.my_chat_member):
         kind.outer_middleware(people)
