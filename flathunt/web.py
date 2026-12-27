@@ -38,7 +38,7 @@ PATIENCE = 5                         # seconds a person waits for that answer
 THREADS = 3
 
 CONN, CFG = web.AppKey("conn", object), web.AppKey("cfg", dict)
-PACE = web.AppKey("pace", dict)
+PACE, PRICES = web.AppKey("pace", dict), web.AppKey("prices", dict)
 CHECKED, OUTSIDE = web.AppKey("checked", dict), web.AppKey("outside", asyncio.Semaphore)
 USER, PREFS = web.RequestKey("user", object), web.RequestKey("prefs", Prefs)
 
@@ -162,6 +162,15 @@ def _brief(ad, prefs, prices, reacted, viewed):
     }
 
 
+def _prices(app):
+    """The medians, counted once a minute and not in every request: only a pass of the
+    collector moves them, and the count reads the whole market."""
+    kept, now = app[PRICES], time.monotonic()
+    if not kept or now - kept["at"] > 60:
+        kept |= {"at": now, "market": delivery.market_now(app[CONN])}
+    return kept["market"]
+
+
 def _posted(ad):
     """The time a listing was posted. Every site writes it in its own way, and sorted
     as text a listing of DIM.RIA stood below all the others of the same day."""
@@ -184,7 +193,7 @@ def _shown(request, prefs):
 async def me(request):
     conn, user, prefs = request.app[CONN], request[USER], request[PREFS]
     store.log_event(conn, user["chat_id"], "app_open")
-    rent = delivery.market_now(conn).rent
+    rent = _prices(request.app).rent
     return web.json_response({
         "prefs": json.loads(prefs.dumps()), "ready": prefs.ready, "state": user["state"],
         "count": len(_shown(request, prefs)),
@@ -221,7 +230,7 @@ async def save(request):
 async def ads(request):
     conn, cfg, chat_id, prefs = request.app[CONN], request.app[CFG], request[USER]["chat_id"], request[PREFS]
     tab, offset = request.query.get("tab", "all"), max(0, int(request.query.get("offset", 0)))
-    reacted, viewed, prices = store.reactions(conn, chat_id), store.viewed_ids(conn, chat_id), delivery.market_now(conn)
+    reacted, viewed, prices = store.reactions(conn, chat_id), store.viewed_ids(conn, chat_id), _prices(request.app)
     if tab == "saved":
         found = [delivery.dress(conn, cfg, row, prefs) for row in store.favourites(conn, chat_id)]
     elif tab == "hidden":
@@ -286,7 +295,7 @@ async def ad_page(request):
     ad = delivery.dress(conn, cfg, row, prefs)
     store.mark_sent(conn, chat_id, [ad_id], "browse")
     store.log_event(conn, chat_id, "view", ad_id)
-    full = _brief(ad, prefs, delivery.market_now(conn), store.reactions(conn, chat_id), {ad_id})
+    full = _brief(ad, prefs, _prices(request.app), store.reactions(conn, chat_id), {ad_id})
     photos = json.loads(row["photo_urls"] or "[]") or ([row["photo_url"]] if row["photo_url"] else [])
     return web.json_response(full | {
         "gone": not alive, "description": row["description"], "photos": photos,
@@ -349,7 +358,7 @@ async def health(request):
 def build(conn, cfg):
     app = web.Application(middlewares=[finish, guard], client_max_size=64 * 1024)
     app[CONN], app[CFG] = conn, cfg
-    app[PACE], app[CHECKED], app[OUTSIDE] = {}, {}, asyncio.Semaphore(THREADS)
+    app[PACE], app[PRICES], app[CHECKED], app[OUTSIDE] = {}, {}, {}, asyncio.Semaphore(THREADS)
     app.add_routes([
         web.get("/", index), web.get("/health", health),
         web.get("/api/me", me), web.post("/api/count", count), web.post("/api/prefs", save),

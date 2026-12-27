@@ -200,6 +200,16 @@ def test_limit_of_one_person_does_not_touch_another(conn, cfg, monkeypatch):
     asyncio.run(go())
 
 
+def test_medians_are_counted_once_and_not_in_every_request(ask, conn, monkeypatch):
+    counted, market_now = [], delivery.market_now
+    monkeypatch.setattr(delivery, "market_now", lambda conn: counted.append(1) or market_now(conn))
+    for i in range(8):
+        put(conn, id=f"olx:{i}", ext_id=str(i), url=f"https://x/{i}")
+    me, _, page = ask(("GET", "/api/me"), ("GET", "/api/ads"), ("GET", "/api/ads/olx:1"))
+    assert me[1]["medians"] == {"1": 10000} and page[1]["market"]["percent"] == 0
+    assert len(counted) == 1
+
+
 def test_health_notices_a_dead_collector(ask, conn):
     assert ask(("GET", "/health"))[0][0] == 503
     store.log_run(conn, "olx", 10, 1)
