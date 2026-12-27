@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import suppress
 
 from aiogram import BaseMiddleware, F, Router
 from aiogram.enums import ChatType
@@ -71,6 +72,31 @@ class People(BaseMiddleware):
 # Screens
 # --------------------------------------------------------------------------
 
+OUTDATED = "Повідомлення застаріле, відкрий підбірку знову"
+
+
+async def _answer(query, text=None):
+    """Stop the clock on the button, with a notice or without one.
+
+    A press made while the bot was down is too late to answer, and that is no
+    reason not to do what it asked for.
+    """
+    with suppress(TelegramBadRequest):
+        await query.answer(text)
+
+
+async def _put(query, text, keyboard=None):
+    """Write over the message under the button, or below it when it can no longer be changed."""
+    if isinstance(query.message, Message) and query.message.text:
+        try:
+            return await query.message.edit_text(text, reply_markup=keyboard)
+        except TelegramBadRequest as exc:
+            if "not modified" in exc.message:
+                return None
+            log.info("a screen is sent anew: %s", exc.message)
+    return await query.bot.send_message(query.from_user.id, text, reply_markup=keyboard)
+
+
 def _count(conn, cfg, prefs):
     return len(delivery.matches(conn, cfg, prefs))
 
@@ -90,15 +116,9 @@ async def _show(target, step, flow, conn, cfg, user, prefs):
     store.set_user(conn, user["chat_id"], awaiting=f"{step}:{flow}" if step in ("budget", "place") else None)
     text, rows = _render(step, flow, conn, cfg, user, prefs)
     if isinstance(target, CallbackQuery):
-        if isinstance(target.message, Message) and target.message.text:
-            try:
-                await target.message.edit_text(text, reply_markup=screens.markup(rows))
-            except TelegramBadRequest as exc:
-                if "not modified" not in exc.message:
-                    raise
-            return
-        target = target.message
-    await target.answer(text, reply_markup=screens.markup(rows))
+        await _put(target, text, screens.markup(rows))
+    else:
+        await target.answer(text, reply_markup=screens.markup(rows))
 
 
 def _save(conn, cfg, user, prefs):
@@ -169,47 +189,47 @@ async def go(query, callback_data, conn, cfg, user, prefs):
 
     if to in ("finish", "settings", "pause", "resume") and not prefs.ready:
         # Buttons of an old message, after /delete for example
-        await query.answer("Спершу обери кімнати й бюджет")
+        await _answer(query, "Спершу обери кімнати й бюджет")
         return await _show(query, _unanswered(prefs), ONBOARDING, conn, cfg, user, prefs)
     if to in ("finish", "resume"):
         _activate(conn, cfg, chat_id, prefs)
     if to == "finish":
         found = _count(conn, cfg, prefs)
         store.log_event(conn, chat_id, "onboarded", found=found, **_shape(prefs))
-        await query.message.edit_text(f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
+        await _put(query, f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
         text = (f"Уже є {cards.flats(found, prefs.rooms)}, ось найкращі. Про нові напишу, щойно з'являться."
                 if found else
                 "Зараз нічого не підходить. Напишу, щойно щось з'явиться. "
                 "Щоб побачити більше, підніми бюджет або збільш відстань у «Фільтрах».")
         await query.message.answer(text, reply_markup=screens.main_menu())
-        await query.answer()
+        await _answer(query)
         if found:
             await _page(query.message, "f", 0, conn, cfg, user, prefs, new=True)
         return
     if to == "find":
-        await query.answer()
+        await _answer(query)
         return await _page(query.message, "f", 0, conn, cfg, user, prefs, new=True)
     if to in ("pause", "resume"):
         if to == "pause":
             store.set_user(conn, chat_id, state="paused")
         store.log_event(conn, chat_id, to)
-        await query.answer("Сповіщення на паузі" if to == "pause" else "Сповіщення увімкнено")
+        await _answer(query, "Сповіщення на паузі" if to == "pause" else "Сповіщення увімкнено")
         return await _show(query, "settings", EDITING, conn, cfg, store.get_user(conn, chat_id), prefs)
     if to == "found":
         store.set_user(conn, chat_id, state="paused")
         store.log_event(conn, chat_id, "found_home")
-        await query.message.edit_text(
-            "🎉 Вітаю з новим житлом! Сповіщення вимкнено, фільтри й обране збережено.\n\n"
+        await _put(
+            query, "🎉 Вітаю з новим житлом! Сповіщення вимкнено, фільтри й обране збережено.\n\n"
             "Стане в пригоді знову: /start. Видалити всі дані: /delete.")
-        return await query.answer()
+        return await _answer(query)
     if to == "erase":
         store.forget_user(conn, chat_id)
-        await query.message.edit_text("Усе видалено. Захочеш повернутися, натисни /start.")
-        return await query.answer()
+        await _put(query, "Усе видалено. Захочеш повернутися, натисни /start.")
+        return await _answer(query)
     if to != "settings" and to not in screens.QUESTIONS:
-        return await query.answer()
+        return await _answer(query)
     await _show(query, to, flow, conn, cfg, user, prefs)
-    await query.answer()
+    await _answer(query)
 
 
 def _shape(prefs):
@@ -254,7 +274,7 @@ async def pick(query, callback_data, conn, cfg, user, prefs):
     # The value itself is a button label, never something typed
     store.log_event(conn, user["chat_id"], "pick", step=step, value=value, flow=flow)
     await _show(query, show, flow, conn, cfg, user, prefs)
-    await query.answer(notice)
+    await _answer(query, notice)
 
 
 def _set_place(prefs, name, lat, lon):
@@ -436,9 +456,9 @@ async def _page(message, what, pos, conn, cfg, user, prefs, new=False):
 
 @router.callback_query(Nav.filter())
 async def nav(query, callback_data, conn, cfg, user, prefs):
-    await query.answer()
     if not isinstance(query.message, Message):
-        return
+        return await _answer(query, OUTDATED)
+    await _answer(query)
     this = (user["chat_id"], query.message.message_id)
     if this in _turning:
         return
@@ -471,8 +491,8 @@ async def _buttons(query, ad, prefs, conn, cfg, user, data):
 async def _photos(query, ad):
     urls = json.loads(ad["photo_urls"] or "[]")[:10]
     if len(urls) < 2:
-        return await query.answer("Інших фото немає")
-    await query.answer()
+        return await _answer(query, "Інших фото немає")
+    await _answer(query)
     try:
         await query.message.answer_media_group([InputMediaPhoto(media=u) for u in urls])
     except TelegramBadRequest as exc:
@@ -485,33 +505,33 @@ async def act(query, callback_data, conn, cfg, user, prefs):
     do, chat_id, data = callback_data.do, user["chat_id"], callback_data
     ad = store.current(conn, data.ad)
     if ad is None:
-        return await query.answer("Це оголошення вже недоступне")
+        return await _answer(query, "Це оголошення вже недоступне")
     store.log_event(conn, chat_id, do, ad["id"], where=data.what)
     if not isinstance(query.message, Message):
         # Telegram no longer lets the bot change an old message, but the choice still counts
         if do not in DONE:
-            return await query.answer("Повідомлення застаре, відкрий підбірку знову")
+            return await _answer(query, OUTDATED)
         store.react(conn, chat_id, ad["id"], None if do in ("unlike", "unhide") else do)
-        return await query.answer(DONE[do])
+        return await _answer(query, DONE[do])
 
     if do == "photos":
         return await _photos(query, ad)
     if do == "report":
         await query.message.edit_reply_markup(reply_markup=screens.report_buttons(ad["id"], data.what, data.pos))
-        return await query.answer()
+        return await _answer(query)
     if do in ("like", "unlike", "back"):
         if do != "back":
             store.react(conn, chat_id, ad["id"], "like" if do == "like" else None)
         await _buttons(query, ad, prefs, conn, cfg, user, data)
-        return await query.answer(DONE.get(do))
+        return await _answer(query, DONE.get(do))
     if do == "unhide":
         store.react(conn, chat_id, ad["id"], None)
         shown = delivery.dress(conn, cfg, ad, prefs)
         await delivery.edit_card(query.message, shown, prefs, delivery.market_now(conn))
-        return await query.answer(DONE[do])
+        return await _answer(query, DONE[do])
     if do in ("hide", "rented", "scam"):
         store.react(conn, chat_id, ad["id"], do)
-        await query.answer(DONE[do])
+        await _answer(query, DONE[do])
         if do == "rented":
             await delivery.verify(ad["id"], cfg, prefs)
         ids = _lists.get((chat_id, data.what))

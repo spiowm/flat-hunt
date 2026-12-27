@@ -2,11 +2,12 @@
 import asyncio
 
 import pytest
-from aiogram.exceptions import TelegramNetworkError
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.methods import (
     AnswerCallbackQuery,
     EditMessageMedia,
     EditMessageReplyMarkup,
+    SendMediaGroup,
     SendMessage,
     SendPhoto,
 )
@@ -516,6 +517,40 @@ def test_a_like_counts_even_under_a_message_too_old_to_edit(env, conn):
                           message=InaccessibleMessage(chat=PRIVATE, message_id=5, date=0))
     asyncio.run(env.dispatcher.feed_update(env.bot, Update(update_id=8, callback_query=query)))
     assert store.reactions(conn, 1001) == {"olx:0": "like"}
+
+
+@pytest.mark.parametrize("data", [
+    Go(to="find"), Go(to="finish"), Go(to="found"), Go(to="erase"), Go(to="budget"), Go(to="settings"),
+    Nav(what="f", pos=1), Act(do="photos", ad="olx:0")], ids=lambda data: data.pack())
+def test_every_button_answers_under_a_message_too_old_to_edit(env, conn, data):
+    ready(conn)
+    flats(conn, 3)
+    env.on(AnswerCallbackQuery).returns(True)
+    query = CallbackQuery(id="1", from_user=User(id=1001, is_bot=False, first_name="Оля"), chat_instance="x",
+                          data=data.pack(), message=InaccessibleMessage(chat=PRIVATE, message_id=5, date=0))
+    asyncio.run(env.dispatcher.feed_update(env.bot, Update(update_id=8, callback_query=query)))
+    assert env.calls.count(SendMessage) or env.calls.last(AnswerCallbackQuery).text
+
+
+@pytest.mark.parametrize("press", ["find", "next", "photos", "hide"])
+def test_a_press_made_while_the_bot_was_down_still_counts(env, conn, press):
+    """After a restart Telegram refuses to answer old presses, and half of them did nothing."""
+    ready(conn)
+    flats(conn, 3, photos=3, photo_urls=["https://x/1.jpg", "https://x/2.jpg"])
+
+    async def talk():
+        user = person(env)
+        await user.send("/settings")
+        await user.send(screens.FIND)
+        shown = handlers._lists[(1001, "f")][0]
+        env.on(AnswerCallbackQuery).raises(TelegramBadRequest, "Bad Request: query is too old")
+        before = env.calls.count(SendMessage) + env.calls.count(SendMediaGroup)
+        await user.click({"find": Go(to="find"), "next": Nav(what="f", pos=1),
+                          "photos": Act(do="photos", ad=shown, what="f", pos=0),
+                          "hide": Act(do="hide", ad=shown, what="f", pos=0)}[press].pack())
+        return env.calls.count(SendMessage) + env.calls.count(SendMediaGroup) - before
+
+    assert asyncio.run(talk()) == 1
 
 
 def test_two_quick_taps_turn_one_page(env, conn, monkeypatch):
