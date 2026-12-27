@@ -24,6 +24,9 @@ router.my_chat_member.filter(F.chat.type == ChatType.PRIVATE)
 # The order of the list each person is paging through. Kept in memory: after a
 # restart it is simply computed again.
 _lists: dict[tuple[int, str], list[str]] = {}
+# Messages in which the next card is on its way: the second of two quick taps
+# used to bring a second card
+_turning: set[tuple[int, int]] = set()
 
 
 def admit(conn, cfg, who):
@@ -434,9 +437,21 @@ async def _page(message, what, pos, conn, cfg, user, prefs, new=False):
 @router.callback_query(Nav.filter())
 async def nav(query, callback_data, conn, cfg, user, prefs):
     await query.answer()
-    if isinstance(query.message, Message):
+    if not isinstance(query.message, Message):
+        return
+    this = (user["chat_id"], query.message.message_id)
+    if this in _turning:
+        return
+    _turning.add(this)
+    try:
         store.log_event(conn, user["chat_id"], "page", what=callback_data.what, pos=callback_data.pos)
         await _page(query.message, callback_data.what, callback_data.pos, conn, cfg, user, prefs)
+    finally:
+        _turning.discard(this)
+
+
+DONE = {"like": "Збережено", "unlike": "Прибрано з обраного", "unhide": "Повернуто",
+        "hide": "Більше не покажу", "rented": "Дякую, перевірю", "scam": "Дякую, попереджу інших"}
 
 
 async def _buttons(query, ad, prefs, conn, data):

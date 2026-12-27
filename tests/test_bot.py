@@ -489,3 +489,23 @@ def test_delete_takes_the_walks_to_the_place_and_a_block_brings_nothing_back(env
     asyncio.run(talk())
     assert store.get_user(conn, 1001) is None
     assert [r["q"] for r in conn.execute("SELECT q FROM geocache")] == ["foot:49.8400,24.0300>49.8355,24.0149"]
+
+
+def test_two_quick_taps_turn_one_page(env, conn, monkeypatch):
+    ready(conn)
+    flats(conn, 4)
+
+    async def slow(ad_id, cfg, prefs):
+        await asyncio.sleep(0.01)
+        return True
+
+    async def talk():
+        user = person(env)
+        await user.send(screens.FIND)
+        sent = env.calls.count(SendMessage)
+        monkeypatch.setattr(delivery, "verify", slow)
+        tap = Nav(what="f", pos=1).pack()
+        await asyncio.gather(user.click(tap), user.click(tap))
+        return env.calls.count(SendMessage) - sent
+
+    assert asyncio.run(talk()) <= 1
