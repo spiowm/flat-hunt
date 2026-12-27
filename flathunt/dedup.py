@@ -114,18 +114,23 @@ def _same_flat(a, b):
 
 
 def _photo_clusters(rows):
-    clusters = []
+    """Listings with the first photo of the first one in the cluster.
+
+    Two and a half million comparisons, so the hashes are parsed once, and a call
+    for each of them is too much: it took two seconds of every judging.
+    """
+    clusters = {True: [], False: []}
     for row in rows:
         if not row["photo_hash"]:
             continue
-        for cluster in clusters:
-            if (_is_room(row) == _is_room(cluster[0])
-                    and photo.distance(row["photo_hash"], cluster[0]["photo_hash"]) <= photo.SAME):
+        own, alike = int(row["photo_hash"], 16), clusters[_is_room(row)]
+        for first, cluster in alike:
+            if (own ^ first).bit_count() <= photo.SAME:
                 cluster.append(row)
                 break
         else:
-            clusters.append([row])
-    return [c for c in clusters if len(c) > 1]
+            alike.append((own, [row]))
+    return [cluster for kind in clusters.values() for _, cluster in kind if len(cluster) > 1]
 
 
 def _live(row):
