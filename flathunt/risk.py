@@ -4,10 +4,23 @@ Nothing is rejected here, only flagged. The decision is up to the person,
 but the card must show what to look at before transferring a deposit.
 """
 import re
+from collections import defaultdict
 from datetime import UTC, datetime
+from statistics import median
+
+from . import market, store
 
 YOUNG_ACCOUNT_DAYS = 120       # "the account is only a few months old"
 VERY_YOUNG_ACCOUNT_DAYS = 30
+
+# Six accounts kept 208 listings between them: template texts, photos taken from
+# one another, seven to ten months on the site and still 13-30% below the market.
+# A cheap flat is gone in days, so a seller whose every flat is cheap and stays
+# is collecting phone numbers. Agencies with as many old listings ask more than
+# the market, not less
+FARM_SIZE = 10
+FARM_DAYS = 180
+FARM_DISCOUNT = -10
 
 # The rental classic: a price well below the market plus money up front.
 # Words about booking mean nothing on their own: "вільна, готова до
@@ -118,8 +131,30 @@ def corpus_flags(conn):
             fresh = age < VERY_YOUNG_ACCOUNT_DAYS or ad["risk_level"] == "high"
             mark(conn, ad, f"новий акаунт, оголошень: {row['n']}", "high" if fresh else "medium")
             marked += 1
+    _mark_farms(conn)
     conn.commit()
     return marked
+
+
+def _mark_farms(conn):
+    """Hide sellers whose many flats are all cheap and all old."""
+    # Listings already hidden for their age count too: they are the same bait
+    rows = [dict(r) for r in conn.execute(
+        """SELECT id, user_id, price, rooms, area, district, days_listed, risk_flags, risk_level
+           FROM ads WHERE ifnull(misses, 0) < ?""", (store.MISS_LIMIT,))]
+    prices = market.survey(rows)
+    sellers = defaultdict(list)
+    for ad in rows:
+        if ad["user_id"]:
+            # LUN copies carry the account of OLX, while DIM.RIA numbers its own
+            sellers[ad["id"].startswith("dimria:"), ad["user_id"]].append(ad)
+    for ads in sellers.values():
+        own = [ad for ad in ads if not ad["id"].startswith("lun:")]
+        against = [v[0] for v in (market.versus(ad, prices) for ad in own) if v]
+        if (len(own) >= FARM_SIZE and against and median(against) <= FARM_DISCOUNT
+                and median(ad["days_listed"] or 0 for ad in own) >= FARM_DAYS):
+            for ad in ads:
+                mark(conn, ad, f"старі дешеві оголошення, у продавця їх {len(own)}", "high")
 
 
 ENOUGH_REPORTS = 2
