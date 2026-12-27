@@ -213,6 +213,16 @@ def test_olx_page_with_paid_listings_does_not_skip_an_ordinary_one(cfg, monkeypa
     assert sorted(found.live) == sorted(f"olx:{i}" for i in range(120))
 
 
+def test_olx_is_asked_for_a_band_of_prices_in_hryvnias(monkeypatch):
+    asked = []
+    monkeypatch.setattr(olx.http, "get", lambda url, params, **_: asked.append(params) or Answer({}))
+    olx.fetch(1, 50, 9000, 17000)
+    olx.fetch(1, 0)
+    assert asked[0] | {"offset": 50, "filter_float_price:from": 9000, "filter_float_price:to": 17000,
+                       "currency": "UAH", "filter_enum_number_of_rooms_string[0]": "odnokomnatnye"} == asked[0]
+    assert not any("price" in key for key in asked[1])
+
+
 def test_olx_fresh_pass_reads_one_page_of_a_long_list(cfg, monkeypatch):
     site = Olx(range(5000, 6500))
     monkeypatch.setattr(olx, "fetch", site.fetch)
@@ -361,3 +371,12 @@ def test_a_removed_dimria_listing_answers_200(monkeypatch, realty, expected):
     page = Answer(f"<script>{dimria.STATE_KEY}{json.dumps(state)};</script>")
     monkeypatch.setattr(alive.http, "get", lambda *_, **__: page)
     assert alive.check("https://dom.ria.com/uk/realty-orenda-35281380.html") is expected
+
+
+def test_a_refused_link_does_not_hide_a_listing(monkeypatch):
+    page = Answer("")
+    monkeypatch.setattr(alive.http, "get", lambda *_, **__: page)
+    for status in (403, 429, 503):
+        page.status_code = status
+        assert alive.check("https://www.olx.ua/1") is None
+    assert alive.check(None) is None
