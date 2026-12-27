@@ -230,7 +230,7 @@ function show(next) {
   if (!me.ready && next.view !== 'ad') next = { view: 'filters' };
   const old = $(`#${route.view} .scroll`);
   if (old) scrolled[route.view] = old.scrollTop;
-  if (route.view === 'filters' && next.view !== 'filters' && me.ready && !sameFilters()) {
+  if (route.view === 'filters' && next.view !== 'filters' && me.ready && (!sameFilters() || placePart.open())) {
     toast('Зміни у фільтрах не збережено', 'Зберегти', saveFilters);
   }
   const from = route;
@@ -654,7 +654,7 @@ async function suggest(box) {
   const useful = tries.map((t) => t.value).filter(Boolean).sort((a, b) => b.count - a.count).slice(0, 4);
   if (!useful.length) return;
   box.replaceChildren(h('p', {}, 'Що можна послабити:'), ...useful.map(({ label, prefs, count }) => h('button', {
-    type: 'button', class: 'btn stack', onclick: () => { draft = structuredClone(prefs); syncForm(); saveFilters(); },
+    type: 'button', class: 'btn stack', onclick: () => { draft = structuredClone(prefs); syncForm(); sendFilters(); },
   }, h('span', {}, label), h('span', { class: 'muted' }, flats(count, prefs.rooms)))));
 }
 
@@ -766,7 +766,7 @@ function placePart() {
   const options = chips({
     name: 'place', cols: 2, options: [...me.places.map((p) => [p.name, p.name]), ['', 'Не важливо, увесь Львів', true]],
     on: (name) => (name ? preset()?.name === name : draft.place_lat == null),
-    pick: (name) => { found.hidden = true; status.textContent = ''; setPlace(me.places.find((p) => p.name === name)); },
+    pick: (name) => { input.value = ''; say(''); setPlace(me.places.find((p) => p.name === name)); },
   });
   const own = h('span');
   const ownChip = h('label', { class: 'chip full' }, h('input', { type: 'radio', name: 'place' }), own);
@@ -781,9 +781,11 @@ function placePart() {
   const mini = h('div', { class: 'mini' });
   const name = h('p');
   let candidate = null;
-  const found = h('div', { class: 'found', hidden: true }, mini, h('div', {}, name, h('div', { class: 'row' },
-    button('Так, сюди', () => { haptic('success'); found.hidden = true; input.value = ''; setPlace(candidate); }, 'btn main wide'),
-    button('Ні', () => { found.hidden = true; status.textContent = 'Уточни адресу: вулиця й номер будинку.'; input.focus(); }, 'btn'))));
+  const found = h('div', { class: 'found', tabindex: '-1', role: 'group', 'aria-label': 'Знайдене місце', hidden: true }, mini, h('div', {}, name, h('div', { class: 'row' },
+    button('Так, сюди', () => { haptic('success'); input.value = ''; say(''); setPlace(candidate); }, 'btn main wide'),
+    button('Ні', () => { say('Уточни адресу: вулиця й номер будинку. Або лиши поле порожнім.'); input.focus(); }, 'btn'))));
+  /** The words next to the field, in place of the offer. */
+  const say = (text) => { found.hidden = true; status.textContent = text; };
   const offer = (p) => {
     candidate = p;
     status.textContent = '';
@@ -794,33 +796,55 @@ function placePart() {
   };
 
   const input = h('input', { class: 'field', name: 'address', type: 'text', enterkeyhint: 'search', autocomplete: 'off', maxlength: 120, placeholder: 'Наукова, 7', 'aria-label': 'Своя адреса' });
-  const busy = async (el, text, job) => {
-    el.disabled = true;
-    status.textContent = text;
-    try { await job(); } finally { el.disabled = false; }
+  const typed = () => input.value.trim();
+  // The offer and the words were about the old text
+  input.addEventListener('input', () => say(''));
+
+  const without = 'Або очисти поле, щоб шукати без цього місця.';
+  let asked = null;              // the search on its way: its text and its end
+  /** Offers the place with the typed address. Pressed again, it waits for the same answer. */
+  const find = () => {
+    const q = typed();
+    if (q.length < 3) { say(`Напиши вулицю й номер будинку. ${q && without}`); return null; }
+    if (asked?.q === q) return asked.end;
+    say('Шукаю на мапі…');
+    const run = asked = { q };
+    // The answer is of no use when the text has changed meanwhile
+    const settle = (show) => { if (asked === run) { asked = null; if (typed() === q) show(); } };
+    run.end = api(`/place?${new URLSearchParams({ q })}`).then(
+      (p) => settle(() => offer(p)),
+      (error) => settle(() => say(`${error.status === 404 ? 'Такої адреси у Львові не знайшлося. Спробуй інакше, наприклад «Наукова, 7».' : explain(error).join('. ')} ${without}`)));
+    return run.end;
   };
   const search = h('form', { class: 'row below' }, input, h('button', { type: 'submit', class: 'btn' }, 'Знайти'));
-  search.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const q = input.value.trim();
-    if (q.length < 3) { status.textContent = 'Напиши вулицю й номер будинку.'; return; }
-    input.blur();
-    busy(search.lastChild, 'Шукаю на мапі…', async () => {
-      try { offer(await api(`/place?${new URLSearchParams({ q })}`)); } catch (error) {
-        found.hidden = true;
-        status.textContent = error.status === 404 ? 'Такої адреси у Львові не знайшлося. Спробуй інакше, наприклад «Наукова, 7».' : explain(error).join('. ');
-      }
-    });
-  });
+  search.addEventListener('submit', (event) => { event.preventDefault(); input.blur(); find(); });
+
+  /** Before saving: a place that is typed or offered, but not chosen. */
+  placePart.open = () => Boolean(typed()) || !found.hidden;
+  placePart.settle = async () => {
+    if (found.hidden) {
+      const end = find();
+      status.scrollIntoView({ block: 'center' });
+      await end;
+    }
+    if (found.hidden) return;
+    status.textContent = 'Фільтри ще не збережено. Це те місце?';
+    found.scrollIntoView({ block: 'center' });
+    found.focus({ preventScroll: true });
+  };
+
   const mine = h('button', { type: 'button', class: 'btn full below' }, icon('i-locate', 'icon s'), 'Моє місце зараз');
-  mine.addEventListener('click', () => busy(mine, 'Визначаю місце…', async () => {
+  mine.addEventListener('click', async () => {
+    mine.disabled = true;
+    say('Визначаю місце…');
     try {
       const spot = await whereAmI();
       const nearby = Math.abs(spot.lat - 49.84) < 0.35 && Math.abs(spot.lon - 24.03) < 0.5;
       if (nearby) offer({ name: 'Моє місце', ...spot });
-      else status.textContent = 'Зараз це далеко від Львова. Напиши адресу, куди ходитимеш.';
-    } catch { status.textContent = 'Не вдалося дізнатися місце. Дозволь доступ до геолокації або напиши адресу.'; }
-  }));
+      else say('Зараз це далеко від Львова. Напиши адресу, куди ходитимеш.');
+    } catch { say('Не вдалося дізнатися місце. Дозволь доступ до геолокації або напиши адресу.'); }
+    mine.disabled = false;
+  });
   return part('Куди ходитимеш найчастіше', h('p', { class: 'hint' }, 'Робота чи навчання: у кожному оголошенні буде час дороги.'),
     options, search, mine, status, found);
 }
@@ -918,10 +942,16 @@ function recount() {
   }, 300);
 }
 
-async function saveFilters() {
-  const el = $('#apply');
+function saveFilters() {
   if (document.activeElement.matches('.field')) document.activeElement.blur();
   if (missing()) return;
+  if (!placePart.open()) { sendFilters(); return; }
+  if (route.view !== 'filters') openTab('filters');
+  placePart.settle();
+}
+
+async function sendFilters() {
+  const el = $('#apply');
   el.disabled = true;
   const sent = structuredClone(draft);
   try {
