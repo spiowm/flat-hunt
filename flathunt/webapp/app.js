@@ -369,18 +369,17 @@ function dismiss(ad, kind, text) {
   haptic('tap');
   const undo = [lists.feed, lists.saved].map((list) => list.remove(ad.id));
   if (ad.liked) setLiked(ad, false);
-  lists.hidden.stale = mapScreen.stale = true;
-  if (route.view === 'map') mapScreen.open();
+  lists.hidden.stale = true;
+  mapScreen.remove(ad.id);
   const restore = () => {
     undo.forEach((put) => put());
+    lists.hidden.remove(ad.id);
     if (before) setLiked(ad, true);
     lists.hidden.stale = mapScreen.stale = true;
     if (route.view === 'map') mapScreen.open();
   };
   const sent = react(ad.id, kind);
-  sent.then(
-    () => { if (route.view === 'map') { mapScreen.stale = true; mapScreen.open(); } },
-    (error) => { restore(); toast(explain(error)[0]); });
+  sent.catch((error) => { restore(); toast(explain(error)[0]); });
   toast(text, 'Повернути', async () => {
     try { await sent; await react(ad.id, before); restore(); } catch (error) { toast(explain(error)[0]); }
   });
@@ -1216,6 +1215,7 @@ const mapScreen = {
     this.map?.resize();
     if (!this.stale) return;
     this.stale = false;
+    this.loading = true;
     const run = this.run = Symbol('run');
     this.cover.replaceChildren(h('p', { class: 'muted' }, 'Завантажую мапу…'));
     try {
@@ -1232,6 +1232,16 @@ const mapScreen = {
       this.cover.replaceChildren(error instanceof ApiError ? errorState(error, () => this.open())
         : h('div', { class: 'state', style: 'position:static' }, h('h2', {}, 'Мапа не завантажилась'),
           h('p', { class: 'muted' }, 'Перевір інтернет. Якщо не допоможе, усі оголошення є в Пошуку.'), button('Спробувати ще раз', () => this.open())));
+    }
+    this.loading = false;
+  },
+
+  remove(id) {
+    // The answer on its way may still have the listing
+    if (this.loading) this.stale = true;
+    else if (this.ads.length) {
+      this.ads = this.ads.filter((ad) => ad.id !== id);
+      this.draw();
     }
   },
 
