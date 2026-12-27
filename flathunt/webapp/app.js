@@ -41,6 +41,8 @@ const money = (n) => `${digits(n)}\u00a0₴`;
 /** A median is an estimate and should look like one. */
 const about = (n) => `≈\u00a0${money(Math.round(n / 100) * 100)}`;
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+/** A room in somebody's flat is 0 rooms, so `if (rooms)` is wrong everywhere. */
+const ROOM = 0;
 const roomName = (n) => (n >= 4 ? '4+' : String(n));
 
 function plural(n, one, few, many) {
@@ -48,8 +50,10 @@ function plural(n, one, few, many) {
   if (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) return `${digits(n)} ${few}`;
   return `${digits(n)} ${many}`;
 }
-const flats = (n) => plural(n, 'квартира', 'квартири', 'квартир');
-const flatsShown = (n) => plural(n, 'квартиру', 'квартири', 'квартир');
+/** The count in the words of the filter: with a room in it not every result is a flat. */
+const flats = (n, rooms) => plural(n, ...(!rooms.includes(ROOM) ? ['квартира', 'квартири', 'квартир']
+  : rooms.length === 1 ? ['кімната', 'кімнати', 'кімнат'] : ['варіант', 'варіанти', 'варіантів']));
+const flatsShown = (n, rooms) => flats(n, rooms).replace(/а$/, 'у');
 const months = (n) => plural(Number(n), 'місяць', 'місяці', 'місяців');
 
 /** An address from a listing is used only when it is a plain https one. */
@@ -256,7 +260,7 @@ const place = () => (me.prefs.place_lat != null ? me.prefs.place_name : null);
 const precision = (ad) => (ad.lat == null ? 'none' : ad.precision);
 
 function facts(ad) {
-  const rooms = ad.rooms ? (ad.rooms >= 4 ? `${ad.rooms} кімнат` : plural(ad.rooms, 'кімната', 'кімнати', 'кімнат')) : null;
+  const rooms = ad.rooms === ROOM ? 'Кімната' : ad.rooms && plural(ad.rooms, 'кімната', 'кімнати', 'кімнат');
   const floor = ad.floor && ad.total_floors ? `${ad.floor}/${ad.total_floors} поверх` : null;
   return [rooms, ad.area && `${String(ad.area).replace('.', ',')} м²`, floor].filter(Boolean).join(' · ');
 }
@@ -506,7 +510,7 @@ const lists = {
     query: () => feedQuery,
     inPlace: (ad) => !ad.gone && (feedQuery.tab !== 'new' || !ad.viewed),
     actions: bothActions,
-    onTotal: (total) => { $('#total').textContent = flats(total); },
+    onTotal: (total) => { $('#total').textContent = flats(total, me.prefs.rooms); },
     empty: emptyFeed,
   }),
   saved: new List({
@@ -514,7 +518,7 @@ const lists = {
     inPlace: (ad) => ad.liked,
     actions: (ad) => [likeButton(ad)],
     empty: () => h('div', { class: 'state' }, h('h2', {}, 'Тут буде збережене'),
-      h('p', { class: 'muted' }, 'Натисни серце на квартирі, щоб не загубити її. Якщо ціна впаде або оголошення знімуть, бот напише.'),
+      h('p', { class: 'muted' }, 'Натисни серце на оголошенні, щоб не загубити його. Якщо ціна впаде або оголошення знімуть, бот напише.'),
       button('До пошуку', () => openTab('feed'))),
   }),
   hidden: new List({
@@ -581,6 +585,7 @@ function looser(prefs) {
     walk ? [...[25, 40, 60].filter((n) => n > walk).map((n) => [`Іти до ${n} хв`, { max_walk: n }]), ['Іти скільки завгодно', { max_walk: null }]] : [],
     prefs.districts.length ? [['Усі райони', { districts: [] }]] : [],
     strict.some((key) => prefs[key]) ? [['Без додаткових умов', Object.fromEntries(strict.map((key) => [key, false]))]] : [],
+    rooms.includes(1) && !rooms.includes(ROOM) ? [['Ще й окремі кімнати', { rooms: [ROOM, ...rooms] }]] : [],
     near.length ? [[`Ще й ${near.map(roomName).join(' та ')}-кімнатні`, { rooms: [...rooms, ...near].sort() }]] : [],
   ];
 }
@@ -600,7 +605,7 @@ async function suggest(box) {
   if (!useful.length) return;
   box.replaceChildren(h('p', {}, 'Що можна послабити:'), ...useful.map(({ label, prefs, count }) => h('button', {
     type: 'button', class: 'btn stack', onclick: () => { draft = structuredClone(prefs); syncForm(); saveFilters(); },
-  }, h('span', {}, label), h('span', { class: 'muted' }, flats(count)))));
+  }, h('span', {}, label), h('span', { class: 'muted' }, flats(count, prefs.rooms)))));
 }
 
 // ---------------------------------------------------------------- saved
@@ -689,11 +694,11 @@ function budgetPart() {
     high.setAttribute('aria-valuetext', draft.price_max ? money(draft.price_max) : 'не вказано');
   });
   return part('Бюджет на місяць',
-    h('p', { class: 'hint' }, 'За всю квартиру, без комуналки.'),
+    h('p', { class: 'hint' }, 'За всю квартиру або кімнату, без комуналки.'),
     box,
     h('div', { class: 'money' }, h('label', {}, 'від', field('price_min', 'будь-яка')), h('label', {}, 'до', field('price_max', 'вкажи'))),
     live(() => {
-      const rates = draft.rooms.filter((n) => me.medians[n]).map((n) => `${roomName(n)}\u2011кімн.\u00a0${about(me.medians[n])}`);
+      const rates = draft.rooms.filter((n) => me.medians[n]).map((n) => `${n === ROOM ? 'кімната' : `${roomName(n)}\u2011кімн.`}\u00a0${about(me.medians[n])}`);
       return rates.length ? `Середина ринку: ${rates.join(', ')}` : 'Обери кімнати, і тут буде середина ринку для них.';
     }));
 }
@@ -762,7 +767,7 @@ function placePart() {
       else status.textContent = 'Зараз це далеко від Львова. Напиши адресу, куди ходитимеш.';
     } catch { status.textContent = 'Не вдалося дізнатися місце. Дозволь доступ до геолокації або напиши адресу.'; }
   }));
-  return part('Куди ходитимеш найчастіше', h('p', { class: 'hint' }, 'Робота чи навчання: на кожній квартирі буде час дороги.'),
+  return part('Куди ходитимеш найчастіше', h('p', { class: 'hint' }, 'Робота чи навчання: у кожному оголошенні буде час дороги.'),
     options, search, mine, status, found);
 }
 
@@ -793,8 +798,11 @@ function buildFilters() {
           pick: (kind) => change({ household: kind, people: PEOPLE[kind], separate: kind === 'friends' }),
         }), more),
 
-      part('Скільки кімнат', h('p', { class: 'hint' }, 'Можна обрати кілька.'),
-        chips({ name: 'rooms', many: true, cols: 4, options: [1, 2, 3, 4].map((n) => [n, roomName(n)]), on: (n) => draft.rooms.includes(n), pick: (n) => change({ rooms: flipped(draft.rooms, n) }) })),
+      part('Скільки кімнат', h('p', { class: 'hint' }, 'Можна обрати кілька. «Кімната» це кімната в квартирі, де живе ще хтось, або в гуртожитку.'),
+        chips({
+          name: 'rooms', many: true, cols: 4, options: [[ROOM, 'Кімната', true], ...[1, 2, 3, 4].map((n) => [n, roomName(n)])],
+          on: (n) => draft.rooms.includes(n), pick: (n) => change({ rooms: flipped(draft.rooms, n) }),
+        })),
 
       budgetPart(),
       placePart(),
@@ -811,7 +819,7 @@ function buildFilters() {
         pick: (d) => change({ districts: d ? flipped(draft.districts, d) : [] }),
       })),
 
-      part('Умови', h('p', { class: 'hint' }, 'Якщо в оголошенні про це не сказано, квартира лишиться у списку з позначкою.'),
+      part('Умови', h('p', { class: 'hint' }, 'Якщо в оголошенні про це не сказано, воно лишиться у списку з позначкою.'),
         ...SWITCHES.map(([key, label]) => {
           const row = toggle(label, () => draft[key], (on) => change({ [key]: on }));
           return key === 'separate' ? when(() => Math.max(1, ...draft.rooms) > 1, row) : row;
@@ -842,13 +850,13 @@ function recount() {
   const lack = missing();
   el.disabled = Boolean(lack);
   if (lack) { el.textContent = lack; return; }
-  if (!/^(Показати|Зберегти)/.test(el.textContent)) el.textContent = 'Показати квартири';
+  if (!/^(Показати|Зберегти)/.test(el.textContent)) el.textContent = 'Показати оголошення';
   countTimer = setTimeout(async () => {
     const call = countCall = new AbortController();
     let count = null;
     try { ({ count } = await api('/count', { body: draft, signal: call.signal })); } catch { /* the button works without a number */ }
     if (call.signal.aborted) return;
-    el.textContent = count == null ? 'Показати квартири' : count ? `Показати ${flatsShown(count)}` : 'Зберегти, поки збігів немає';
+    el.textContent = count == null ? 'Показати оголошення' : count ? `Показати ${flatsShown(count, draft.rooms)}` : 'Зберегти, поки збігів немає';
   }, 300);
 }
 
@@ -968,7 +976,7 @@ function factsPart(ad) {
 function copiesPart(ad) {
   const rows = ad.copies.filter((copy) => https(copy.url));
   if (!rows.length) return null;
-  return h('section', {}, h('h2', {}, 'Ця ж квартира в інших оголошеннях'), h('ul', { class: 'copies' }, rows.map((copy) => h('li', {},
+  return h('section', {}, h('h2', {}, `Ця ж ${ad.rooms === ROOM ? 'кімната' : 'квартира'} в інших оголошеннях`), h('ul', { class: 'copies' }, rows.map((copy) => h('li', {},
     h('button', { type: 'button', onclick: () => openLink(copy.url) },
       h('b', {}, money(copy.price)),
       h('span', { class: 'muted' }, [copy.site, copy.owner ? 'власник' : 'агенція', copy.warn && 'обережно'].filter(Boolean).join(' · ')),
@@ -1031,7 +1039,7 @@ function report(ad) {
 
 function drawAd(ad, full) {
   dropPointMap();
-  const goneNote = full && ad.gone && h('div', { class: 'notice' }, icon('i-alert'), h('p', {}, 'Оголошення зняли. Найімовірніше, квартиру вже здали.'));
+  const goneNote = full && ad.gone && h('div', { class: 'notice' }, icon('i-alert'), h('p', {}, 'Оголошення зняли. Найімовірніше, житло вже здали.'));
   const riskNote = ad.risk && !goneNote && h('div', { class: 'notice' }, icon('i-alert'), h('div', {}, h('p', {}, `${ad.risk_title}: ${ad.risk}.`), h('p', { class: 'muted small' }, 'Не переказуй гроші до огляду.')));
   const box = $('#ad .scroll');
   const top = box && $('#ad').dataset.id === ad.id ? box.scrollTop : 0;
@@ -1208,7 +1216,7 @@ const mapScreen = {
       this.cover.hidden = false;
       this.cover.replaceChildren(error instanceof ApiError ? errorState(error, () => this.open())
         : h('div', { class: 'state', style: 'position:static' }, h('h2', {}, 'Мапа не завантажилась'),
-          h('p', { class: 'muted' }, 'Перевір інтернет. Якщо не допоможе, усі квартири є в Пошуку.'), button('Спробувати ще раз', () => this.open())));
+          h('p', { class: 'muted' }, 'Перевір інтернет. Якщо не допоможе, усі оголошення є в Пошуку.'), button('Спробувати ще раз', () => this.open())));
     }
   },
 
@@ -1280,8 +1288,8 @@ const mapScreen = {
     const lost = this.ads.length - data.features.length;
     const parts = [
       !this.ads.length && 'Під твої фільтри зараз нічого немає.',
-      this.ads.length > 0 && !data.features.length && 'Жодна квартира не має адреси.',
-      lost > 0 && `Ще ${flats(lost)} без точного місця, вони в Пошуку.`,
+      this.ads.length > 0 && !data.features.length && 'Жодне оголошення не має адреси.',
+      lost > 0 && `Ще ${flats(lost, me.prefs.rooms)} без точного місця, вони в Пошуку.`,
       data.features.some((f) => !f.properties.exact) && 'Контур: відома лише вулиця.',
     ].filter(Boolean);
     this.note.textContent = parts.join(' ');

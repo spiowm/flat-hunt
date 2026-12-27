@@ -1,5 +1,6 @@
 """A room is a flat with zero rooms, and zero is an answer, not a missing value."""
 import asyncio
+import json
 import types
 
 import pytest
@@ -279,3 +280,17 @@ def test_only_those_who_look_for_a_room_get_one(conn, cfg):
     flats(conn, 1, id="olx:room", rooms=ROOM, price=6000)
     assert [ad["id"] for ad in delivery.matches(conn, cfg, Prefs(rooms=[ROOM], price_max=9000))] == ["olx:room"]
     assert not delivery.matches(conn, cfg, Prefs(rooms=[1], price_max=9000))
+
+
+def test_the_page_gets_rooms_with_their_median(ask, conn):  # noqa: F811
+    for i in range(12):
+        flats(conn, 1, id=f"olx:r{i}", rooms=ROOM, price=6000, url=f"https://x/r{i}", area=12 + i,
+              description="Для дівчини, без господарів")
+    only_rooms = FILTERS | {"rooms": [ROOM], "price_min": None, "price_max": 9000}
+    (_, saved), (_, me), (_, page) = ask(
+        ("POST", "/api/prefs", only_rooms), ("GET", "/api/me"), ("GET", "/api/ads"))
+    assert saved["count"] == page["total"] > 0
+    assert me["prefs"]["rooms"] == [ROOM] and me["medians"][str(ROOM)] == 6000
+    ad = page["items"][0]
+    assert ad["rooms"] == ROOM and ad["market"] is None
+    assert "шукають дівчину" in json.dumps(ad, ensure_ascii=False)
