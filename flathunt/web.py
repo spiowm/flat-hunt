@@ -54,6 +54,10 @@ async def guard(request, handler):
         return await handler(request)
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         log.info("bad request %s: %s", request.path, exc)
+        # The connection is shared with the bot. A write that failed halfway leaves a
+        # transaction open, and after the next commit of the collector everybody gets
+        # "database is locked" until a restart
+        conn.rollback()
         return web.json_response({"error": "bad request"}, status=400)
 
 

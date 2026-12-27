@@ -151,3 +151,23 @@ def test_saving_the_filters_does_not_cancel_what_was_due(ask, conn, cfg):
     ask(("POST", "/api/prefs", FILTERS | {"price_max": 16000}))
     prefs = web.Prefs.loads(store.get_user(conn, 1001)["prefs"])
     assert [ad["id"] for ad in delivery.fresh_for(conn, cfg, store.get_user(conn, 1001), prefs)] == ["olx:1"]
+
+
+def post(conn, cfg, path, body, kind="application/json"):
+    """Send bytes as they are, for the bodies that no client would make."""
+    async def go():
+        async with TestClient(TestServer(web.build(conn, cfg))) as client:
+            r = await client.post(path, data=body, headers={"Authorization": signed(), "Content-Type": kind})
+            return r.status, await r.json()
+    return asyncio.run(go())
+
+
+def test_refused_save_does_not_lock_the_database(ask, conn, cfg):
+    place = {"place_lat": 49.84, "place_lon": 24.03, "place_name": "\ud800"}
+    assert post(conn, cfg, "/api/prefs", json.dumps(FILTERS | place).encode())[0] == 400
+    assert not conn.in_transaction
+    ask(("GET", "/health"))              # reads, which would pin an open transaction to this moment
+    collector = store.connect()
+    store.log_run(collector, "olx", 10, 1)
+    collector.close()
+    assert ask(("GET", "/api/me"))[0][0] == 200
