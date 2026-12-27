@@ -80,12 +80,29 @@ def rates():
     return _rates
 
 
+TEXT_ROW = re.compile(rb"(?:^|\n)([0-9a-f]+):T([0-9a-f]+),")
+
+
+def _long_texts(payload):
+    """{"$66": text}. A text over a kilobyte is not in the card: the card holds a
+    reference, and the text goes before it as a row "66:T78e,..." with its length
+    in bytes and no line break after it. 397 descriptions out of 1406 were stored
+    as "$66", so no rule and no model had read them."""
+    data, texts = payload.encode(), {}
+    while row := TEXT_ROW.search(data):
+        end = row.end() + int(row[2], 16)
+        texts[f"${row[1].decode()}"] = data[row.end():end].decode()
+        data = data[end:]
+    return texts
+
+
 def _cards_from_html(html):
     """Reassemble the Next.js streaming payload and pull the card arrays out of it."""
     chunks = re.findall(r'self\.__next_f\.push\(\[1,\s*"((?:[^"\\]|\\.)*)"\]\)', html)
     if not chunks:
         return []
     payload = "".join(json.loads(f'"{c}"') for c in chunks)
+    texts = _long_texts(payload)
 
     out, pos = [], 0
     while True:
@@ -106,6 +123,8 @@ def _cards_from_html(html):
         with contextlib.suppress(json.JSONDecodeError):
             out.extend(json.loads(payload[start:j]))
         pos = j
+    for card in out:
+        card["text"] = texts.get(card.get("text"), card.get("text"))
     return out
 
 
