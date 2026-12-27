@@ -36,17 +36,3 @@ def check(url, timeout=20):
     if r.status_code >= 400:
         return None
     return True
-
-
-def prune(conn, rows, mark_gone):
-    """Drop dead listings from the list and mark them in the database."""
-    alive_rows, dead = [], 0
-    for row in rows:
-        if check(row["url"]) is False:
-            mark_gone(conn, row["id"])
-            dead += 1
-        else:
-            alive_rows.append(row)
-    if dead:
-        conn.commit()
-    return alive_rows, dead
