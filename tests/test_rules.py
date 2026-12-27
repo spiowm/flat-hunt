@@ -145,3 +145,17 @@ def _shown_together(conn, a, b):
 ])
 def test_two_listings_of_one_flat_by_numbers(conn, a, b, cards):
     assert _shown_together(conn, a, b) == cards
+
+
+TEXT = "Пропонуємо в оренду простору квартиру з дизайнерським ремонтом у новобудові. " * 3
+
+
+@pytest.mark.parametrize("a, b, cards", [
+    ({"street": "Джорджа Вашингтона"}, {"street": "Галицькі Пасіки, 72", "price": 78000}, 1),
+    ({"description": "Коротко про квартиру"}, {"description": "Коротко про квартиру", "street": "Зелена"}, 2),
+    ({}, {"street": "Зелена", "floor": 5}, 2),
+    ({}, {"street": "Зелена", "area": 60}, 2),
+    ({"user_id": "7"}, {"street": "Зелена", "area": 73, "user_id": "7"}, 2),     # two studios of one agent
+])
+def test_one_description_on_one_floor_is_one_flat(conn, a, b, cards):
+    assert _shown_together(conn, {"description": TEXT} | a, {"description": TEXT.upper()} | b) == cards

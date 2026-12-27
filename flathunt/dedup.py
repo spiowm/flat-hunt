@@ -1,14 +1,15 @@
 """One flat, one card.
 
 The same flat arrives many times: directly and through LUN, from the owner
-and from three agencies, with a rounded area and another price. Three signs
-link two listings: the same link, the same address with the same numbers, the
-same first photo.
+and from three agencies, with a rounded area and another price. Four signs link
+two listings: the same link, the same address with the same numbers, the same
+description on the same floor, the same first photo.
 
 All links are gathered first and only then is one listing chosen per group.
-Three independent passes used to do this, and they could mark two copies as
+Independent passes used to do this, and they could mark two copies as
 duplicates of each other, which hid the flat altogether.
 """
+import re
 from datetime import UTC, datetime, timedelta
 
 from . import match, photo, risk, store
@@ -20,6 +21,9 @@ SAME_PRICE = 1.03
 # A listing taken down this recently still links the flat to its next listing,
 # so that a repost is not news to those who have already seen or hidden it
 REMEMBER = timedelta(days=30)
+# Letters and digits of a description that have to match. Of 71 pairs found by
+# them alone there was not one with two different flats
+OPENING = 160
 
 
 class _Groups:
@@ -40,6 +44,23 @@ class _Groups:
 def _is_room(row):
     """A room and the flat it is in have one address and the same photos, and are two different offers."""
     return row["rooms"] == 0           # prefs.ROOM
+
+
+def _opening(row):
+    """The beginning of the description with the floor.
+
+    Agencies copy it word for word and lose the address: one street is "Джорджа
+    Вашингтона" on OLX and "Галицькі Пасіки" on LUN, one house 93 and 93к5.
+    """
+    text = re.sub(r"\W+", "", (row["description"] or "").lower())[:OPENING]
+    return (_is_room(row), row["floor"], text) if row["floor"] and len(text) == OPENING else None
+
+
+def _retold(a, b):
+    """Whether two listings with one description are one flat. An agent describes similar studios alike."""
+    same_seller = a["user_id"] and a["user_id"] == b["user_id"]
+    return (_close(a["area"], b["area"], 0.1) and _close(a["price"], b["price"], 0.1)
+            and not (same_seller and a["area"] != b["area"]))
 
 
 def _corner(row):
@@ -152,24 +173,25 @@ def sweep(conn):
     _share_verdicts(conn)
     recent = (datetime.now(UTC) - REMEMBER).isoformat(timespec="seconds")
     rows = conn.execute(
-        """SELECT id, url, source, price, area, floor, total_floors, rooms, street, first_seen, is_business,
-                  commission, photo_hash, risk_flags, risk_level, user_id, user_created, misses
+        """SELECT id, url, source, price, area, floor, total_floors, rooms, street, description, first_seen,
+                  is_business, commission, photo_hash, risk_flags, risk_level, user_id, user_created, misses
            FROM ads WHERE unfit IS NULL AND (ifnull(misses, 0) < ? OR last_seen > ?)""",
         (store.MISS_LIMIT, recent)).fetchall()
     suspicious = {r["id"] for r in rows if r["risk_level"] in ("medium", "high")}
     groups = _Groups()
 
-    by_url, by_corner = {}, {}
+    by_url, alike = {}, {}
     for row in rows:
-        url, corner = store.norm_url(row["url"]), _corner(row)
+        url = store.norm_url(row["url"])
         if url:
             groups.join(row["id"], by_url.setdefault((_is_room(row), url), row["id"]))
-        if corner:
-            neighbours = by_corner.setdefault(corner, [])
-            for other in neighbours:
-                if _same_numbers(row, other):
-                    groups.join(row["id"], other["id"])
-            neighbours.append(row)
+        for key, same in ((_corner(row), _same_numbers), (_opening(row), _retold)):
+            if key:
+                others = alike.setdefault((same, key), [])
+                for other in others:
+                    if same(row, other):
+                        groups.join(row["id"], other["id"])
+                others.append(row)
 
     stolen = 0
     for cluster in _photo_clusters(rows):
