@@ -894,13 +894,15 @@ async function saveFilters() {
 
 // ---------------------------------------------------------------- one listing
 
+/** The screen before the listing is known, or when there is none. */
+const drawNoAd = (...content) => $('#ad').replaceChildren(h('div', { class: 'scroll' }, backLink(), h('div', { class: 'page' }, ...content)));
+
 let adRun = 0;
 enter.ad = async ({ id }) => {
   const run = ++adRun;
-  const again = () => enter.ad({ id });
   const brief = known.get(id);
   if (brief) drawAd(brief, false);
-  else $('#ad').replaceChildren(h('div', { class: 'scroll' }, backLink(), h('div', { class: 'page' }, ghosts(1))));
+  else drawNoAd(ghosts(1));
   try {
     const full = await api(`/ads/${encodeURIComponent(id)}`);
     if (run !== adRun) return;
@@ -909,13 +911,15 @@ enter.ad = async ({ id }) => {
     for (const list of Object.values(lists)) list.redraw(ad);
     drawAd(ad, true);
   } catch (error) {
-    if (run !== adRun) return;
+    if (run !== adRun || route.view !== 'ad') return;
+    const failure = errorState(error, () => enter.ad({ id }));
     if (error.status === 404) {
-      $('#ad').replaceChildren(h('div', { class: 'scroll' }, backLink(), h('div', { class: 'page' }, h('div', { class: 'state' },
-        h('h2', {}, 'Цього оголошення вже немає'), h('p', { class: 'muted' }, 'Його зняли, або посилання застаріло.'),
-        button('До пошуку', () => history.back())))));
-    } else if (brief) toast('Подробиці не завантажились', 'Ще раз', again);
-    else $('#ad').replaceChildren(h('div', { class: 'scroll' }, backLink(), h('div', { class: 'page' }, errorState(error, again))));
+      drawNoAd(h('div', { class: 'state' }, h('h2', {}, 'Цього оголошення вже немає'),
+        h('p', { class: 'muted' }, 'Його зняли, або посилання застаріло.'), button('До пошуку', () => history.back())));
+    } else if (brief) {
+      drawAd(brief, false, failure);
+      toast('Подробиці не завантажились');       // what failed is below the photo and may be out of sight
+    } else drawNoAd(failure);
   }
 };
 
@@ -1000,11 +1004,11 @@ const NOTES = {
   district: 'Адреси в оголошенні немає, показано центр району.',
 };
 
-function wherePart(ad, full) {
+function wherePart(ad, settled) {
   const kind = precision(ad);
-  const canRoute = full && kind !== 'none' && kind !== 'district' && https(ad.route);
+  const canRoute = settled && kind !== 'none' && kind !== 'district' && https(ad.route);
   const mini = kind !== 'none' && h('div', { class: 'mini' });
-  if (mini && full) {
+  if (mini && settled) {
     // The library is heavy, it is loaded only when somebody scrolls down to the map
     const watch = new IntersectionObserver(([seen]) => {
       if (!seen.isIntersecting) return;
@@ -1049,7 +1053,8 @@ function report(ad) {
     act('Мені не підходить', 'i-hide', 'hide', 'Сховано'));
 }
 
-function drawAd(ad, full) {
+/** `full` when the details have come, `failure` is what to show when they have not. */
+function drawAd(ad, full, failure = null) {
   dropPointMap();
   const goneNote = full && ad.gone && h('div', { class: 'notice' }, icon('i-alert'), h('p', {}, 'Оголошення зняли. Найімовірніше, житло вже здали.'));
   const riskNote = ad.risk && !goneNote && h('div', { class: 'notice' }, icon('i-alert'), h('div', {}, h('p', {}, `${ad.risk_title}: ${ad.risk.replace(/\.$/, '')}.`), h('p', { class: 'muted small' }, 'Не переказуй гроші до огляду.')));
@@ -1062,12 +1067,12 @@ function drawAd(ad, full) {
       h('section', {}, h('h1', { class: 'price' }, money(ad.price)), costLine(ad) && h('p', { class: 'muted' }, costLine(ad)),
         h('p', { class: 'below' }, facts(ad)), reasonList(ad)),
       marketPart(ad),
-      wherePart(ad, full),
+      wherePart(ad, full || failure),
       full && copiesPart(ad),
       full && factsPart(ad),
       full && aboutPart(ad),
       full && h('section', {}, h('button', { type: 'button', class: 'btn', onclick: () => report(ad) }, icon('i-flag', 'icon s'), 'Щось не так')),
-      !full && ghosts(1))),
+      !full && (failure ?? ghosts(1)))),
     h('div', { class: 'bar' }, h('div', {},
       likeButton(ad, 'square'),
       h('button', { type: 'button', class: 'square', 'aria-label': 'Поділитися', onclick: () => share(ad) }, icon('i-share')),
@@ -1392,7 +1397,8 @@ enter.map = () => mapScreen.open();
 function onTheme() {
   applyTheme();
   mapScreen.restyle().catch(() => {});
-  if (route.view === 'ad' && known.has(route.id)) drawAd(known.get(route.id), Boolean(known.get(route.id).photos));
+  // Only the small map has colours of its own, and it comes with the details
+  if (route.view === 'ad' && known.get(route.id)?.photos) drawAd(known.get(route.id), true);
 }
 
 async function start() {
