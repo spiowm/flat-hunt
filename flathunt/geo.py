@@ -572,7 +572,7 @@ def _photon(query, cfg):
             if not (props.get("street") and _same_house(house.group(1), props.get("housenumber"))):
                 continue
             return f"{props['street']}, {props['housenumber']}", lat, lon
-        return props.get("name") or props.get("street"), lat, lon
+        return props.get("name") or props.get("street") or query, lat, lon
     return None
 
 

@@ -230,6 +230,12 @@ def test_nothing_to_look_for(cfg, monkeypatch, text):
     assert geo.find_place(text, cfg) is None
 
 
+def test_an_unnamed_place_is_called_as_the_person_called_it(cfg, monkeypatch):
+    found = [{"properties": {"city": "Львів"}, "geometry": {"coordinates": [24.01, 49.81]}}]
+    monkeypatch.setattr(geo.requests, "get", lambda *a, **k: Answer({"features": found}))
+    assert geo.find_place("Стрийський парк", cfg) == ("Стрийський парк", 49.81, 24.01)
+
+
 def test_a_person_does_not_wait_half_a_minute(cfg, monkeypatch):
     waits = []
 
