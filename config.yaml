@@ -11,10 +11,15 @@ sources:
     enabled: true
   relviv:                  # real-estate.lviv.ua
     enabled: true
+    # The site refused the fourteenth request of a full crawl. New listings are on
+    # the first pages, so only those are read, and rarely
+    deep: false
+    every_hours: 1
+    keep_days: 10          # not met for this long means gone
 
 collector:
   interval: 600            # seconds between passes
-  # A full crawl of every list: the only way to see what has been taken down.
+  # A full crawl of every list of a source: the only way to see what has been taken down.
   # Passes in between read the newest page of each list.
   deep_every_hours: 3
   delay: 2.5               # seconds between requests to one site

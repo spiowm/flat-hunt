@@ -256,6 +256,14 @@ def mark_missing(conn, collector, rooms, seen_ids):
         [*scope, MISS_LIMIT]).fetchone()[0]
 
 
+def forget_unseen(conn, collector, days):
+    """Drop what has not been met for long in a source that is never read in full."""
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
+    conn.execute("UPDATE ads SET misses = ? WHERE id LIKE ? AND last_seen < ? AND ifnull(misses, 0) < ?",
+                 (MISS_LIMIT, f"{collector}:%", cutoff, MISS_LIMIT))
+    conn.commit()
+
+
 def mark_gone(conn, ad_id):
     """Take a listing out of the lists at once, without waiting for two misses."""
     conn.execute("UPDATE ads SET misses = ? WHERE id = ?", (DEAD, ad_id))

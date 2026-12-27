@@ -13,7 +13,9 @@ from .prefs import ROOMS, Prefs
 log = logging.getLogger(__name__)
 
 SOURCES = {"olx": olx, "lun": lun, "dimria": dimria, "relviv": relviv}
-DEEP = "deep"          # the ledger entry that spaces out full crawls
+# Ledger entries, one per source: the last full crawl and the last reason to wait
+DEEP, PAUSE = "deep", "pause"
+REFUSED_HOURS = 0.5    # a site that answered nothing at all is left alone for a while
 
 
 def _known(conn):
@@ -73,13 +75,15 @@ def locate_pending(conn, cfg):
 
 def crawl(conn, cfg, only=None):
     """Ask every source. One failing source never stops the others."""
-    deep = budget.due(conn, DEEP, cfg["collector"]["deep_every_hours"])
-    complete = True
     for name, source in SOURCES.items():
-        if only and name not in only:
+        options = cfg["sources"].get(name) or {}
+        if (only and name not in only) or not options.get("enabled", True):
             continue
-        if not (cfg["sources"].get(name) or {}).get("enabled", True):
+        if not budget.due(conn, f"{PAUSE}:{name}", options.get("every_hours", REFUSED_HOURS)):
             continue
+        deep = options.get("deep", True) and budget.due(
+            conn, f"{DEEP}:{name}", cfg["collector"]["deep_every_hours"])
+        failed = 0
         for rooms in ROOMS:
             started = time.monotonic()
             try:
@@ -94,14 +98,18 @@ def crawl(conn, cfg, only=None):
                 log.info("%s/%s: %d fetched, %d new, %d gone%s", name, rooms, len(found.ads),
                          fresh, gone, " (full)" if found.complete else "")
             except Exception as exc:
-                complete = False
+                failed += 1
                 conn.rollback()
                 log.exception("%s/%s failed", name, rooms)
                 store.log_run(conn, name, 0, 0, time.monotonic() - started,
                               f"rooms={rooms} error: {type(exc).__name__}: {str(exc)[:200]}")
-    if deep and complete:
-        budget.charge(conn, DEEP)
-    return deep
+        if options.get("keep_days"):
+            store.forget_unseen(conn, name, options["keep_days"])
+        refused = failed == len(ROOMS)
+        if deep and not refused:
+            budget.charge(conn, f"{DEEP}:{name}")
+        if refused or "every_hours" in options:
+            budget.charge(conn, f"{PAUSE}:{name}")
 
 
 def name_districts(conn):
