@@ -13,6 +13,12 @@ from . import market, store
 YOUNG_ACCOUNT_DAYS = 120       # "the account is only a few months old"
 VERY_YOUNG_ACCOUNT_DAYS = 30
 
+# Nine or ten alike one-room flats from an account of five weeks are the same
+# scheme as from one of three: the accounts simply grow old. A new agent has
+# fewer, the next account with as many is over a hundred days old
+CROWD_SIZE = 8
+CROWD_DAYS = 60
+
 # Six accounts kept 208 listings between them: template texts, photos taken from
 # one another, seven to ten months on the site and still 13-30% below the market.
 # A cheap flat is gone in days, so a seller whose every flat is cheap and stays
@@ -124,11 +130,12 @@ def corpus_flags(conn):
         age = age_days(row["created"])
         if age is None or age >= YOUNG_ACCOUNT_DAYS:
             continue
+        crowd = age < CROWD_DAYS and row["n"] >= CROWD_SIZE
         for ad in conn.execute(
             "SELECT id, risk_flags, risk_level FROM ads WHERE user_id = ? AND unfit IS NULL",
             (row["user_id"],),
         ).fetchall():
-            fresh = age < VERY_YOUNG_ACCOUNT_DAYS or ad["risk_level"] == "high"
+            fresh = age < VERY_YOUNG_ACCOUNT_DAYS or crowd or ad["risk_level"] == "high"
             mark(conn, ad, f"новий акаунт, оголошень: {row['n']}", "high" if fresh else "medium")
             marked += 1
     _mark_farms(conn)

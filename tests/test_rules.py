@@ -33,3 +33,12 @@ def test_a_seller_of_many_old_cheap_flats_is_hidden(conn):
     assert _levels(conn, [*farm, copy]) == {"high"}
     assert _levels(conn, [*agency, *quick, *few, namesake]) == {None}
     assert not {r["id"] for r in store.live_ads(conn)} & {*farm, copy}
+
+
+def test_a_crowd_of_flats_from_a_new_account_is_hidden(conn):
+    scheme = _sell(conn, 1, 9, 15000, 5, account=40)
+    agent = _sell(conn, 2, 5, 15000, 5, account=40)
+    settled = _sell(conn, 3, 9, 15000, 5, account=100)
+    risk.corpus_flags(conn)
+    assert _levels(conn, scheme) == {"high"}
+    assert _levels(conn, [*agent, *settled]) == {"medium"}
