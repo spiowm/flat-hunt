@@ -124,3 +124,17 @@ def test_a_deleted_person_leaves_no_walk_to_any_of_their_places(conn):
     store.forget_user(conn, 1)
     assert walks(conn) == {"49.8403,24.0222"}
     assert store.geocache_get(conn, "вулиця Наукова, Львів, Україна"), "addresses are nobody's secret"
+
+
+def test_what_was_on_its_way_to_a_deleted_person_does_not_stay(conn):
+    """A card takes a moment to send, and it is written down after that."""
+    for chat_id in (1, 2):
+        store.touch_user(conn, chat_id)
+    store.forget_user(conn, 1)
+    for chat_id in (1, 2):
+        store.mark_sent(conn, chat_id, ["olx:1"])
+        store.react(conn, chat_id, "olx:1", "like")
+        store.log_event(conn, chat_id, "push", "olx:1")
+    store.prune_events(conn)
+    for table in ("deliveries", "reactions", "events"):
+        assert [r["chat_id"] for r in conn.execute(f"SELECT chat_id FROM {table}")] == [2]

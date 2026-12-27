@@ -587,6 +587,9 @@ def prune_events(conn, keep_days=90):
     cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="seconds")
     conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
     conn.execute("DELETE FROM runs WHERE ts < ?", (cutoff,))
+    # A card that was on its way while its reader deleted everything
+    for table in ("deliveries", "reactions", "events"):
+        conn.execute(f"DELETE FROM {table} WHERE chat_id NOT IN (SELECT chat_id FROM users)")
     conn.commit()
 
 
