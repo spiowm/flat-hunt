@@ -134,3 +134,20 @@ def test_only_the_fields_and_values_of_the_schema(cfg, model):
 def test_a_long_remark_is_cut(cfg, model):
     model[0].append(said(GOOD | {"red_flags": "дуже\n" * 500}))
     assert len(llm.analyse(cfg, "", TEXT)["red_flags"]) <= 120
+
+
+@pytest.mark.parametrize("text,claim,kept", [
+    ("Двоконтурний котел", {"pets_allowed": "так"}, False),
+    ("Можна з котиком", {"pets_allowed": "так"}, True),
+    ("Центр міста, 15000 грн/міс", {"deposit_months": 1}, False),
+    ("Оплата за перший і останній місяць", {"deposit_months": 1}, True),
+    ("Гарне місто, ціна за місяць", {"min_term_months": 12}, False),
+    ("Договір від 6 місяців", {"min_term_months": 6}, True),
+])
+def test_a_claim_needs_words_of_its_own(text, claim, kept):
+    """"кот" is a part of "котел" and "міс" of "місто": 1600 texts of 3746 confirmed any deposit."""
+    data = dict(claim)
+    llm._grounded(data, text)
+    assert (data == claim) is kept
+    if not kept:
+        assert not any(v for v in data.values() if v != "невідомо")

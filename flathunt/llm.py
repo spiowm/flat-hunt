@@ -140,7 +140,8 @@ def _sane(data):
 # something plausible instead of "невідомо" (unknown), especially a cheap
 # one, and an invented "commission: none" immediately lowers the cost
 # estimate and adds points. So every claim must be backed by the description itself.
-PETS = ("тварин", "животн", "улюбленц", "кіт", "кот", "собак", "песик")
+# "кот" alone is found in "котел", and every third flat has one
+PETS = ("тварин", "животн", "улюбленц", " кіт", "котик", "котів", " коти", " кота", " котом", "кошк", "собак", "песик")
 KIDS = ("дітей", "дітьми", "діти", "дитин", "детей", "детьми")
 POWER = ("генератор", "інвертор", "ecoflow", "резервн", "акумулятор", "зарядна станц", "зарядною станц",
          "безперебійн", "без електроенерг", "не залежить від світл", "при відключенн")
@@ -158,6 +159,12 @@ EVIDENCE = {
     ("pets_allowed", "так"): PETS,
     ("kids_allowed", "ні"): KIDS,
     ("kids_allowed", "так"): KIDS,
+}
+# "міс" alone is in "місто" and in "грн/міс"
+MONTHS = {
+    "deposit_months": ("депозит", "застав", "завдат", "гарантійн", "страхов", "останній міс", "останнього міс",
+                       "перший і останн", "перший та останн", "за 2 міс", "за два міс"),
+    "min_term_months": ("термін", "довгостр", "тривал", "місяців", "6 міс", "12 міс", " рік", " року", "півроку"),
 }
 
 
@@ -178,9 +185,8 @@ def _grounded(data, text, is_business=None):
         if not any(m in low for m in markers):
             data[field] = "невідомо"
             dropped.append(f"{field}={value}")
-    for field in ("deposit_months", "min_term_months"):
-        if data.get(field) and not any(m in low for m in
-                                       ("депозит", "застав", "останній міс", "термін", "міс", "рік")):
+    for field, markers in MONTHS.items():
+        if data.get(field) and not any(m in low for m in markers):
             data[field] = 0
             dropped.append(field)
     return dropped
