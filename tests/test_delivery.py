@@ -1,14 +1,15 @@
 """Nothing due is lost and nothing comes twice, whatever breaks on the way."""
 # ruff: noqa: F811
 import asyncio
+import socket
 from datetime import UTC, datetime
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
-from aiogram.methods import SendMessage
+from aiogram.methods import GetMe, SendMessage, SetMyCommands
 
 from flathunt import geo, store
-from flathunt.bot import delivery
+from flathunt.bot import app, delivery
 from flathunt.prefs import DAILY
 
 from .conftest import put
@@ -200,3 +201,42 @@ def test_what_a_seller_typed_never_breaks_the_markup(env, conn, cfg):
     card, news = (m.text for m in env.chat(1001).messages)
     assert nasty in card
     assert nasty in news and news.endswith("https://x/?a=1&lt=<b>")
+
+
+# --------------------------------------------------------------------------
+# Starting and stopping
+# --------------------------------------------------------------------------
+
+@pytest.fixture()
+def service(env, cfg, monkeypatch):
+    """The whole process around the fake Telegram. `polling` stands for the time it runs."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        cfg["bot"] |= {"host": "127.0.0.1", "port": probe.getsockname()[1]}
+    monkeypatch.setattr(app, "make_bot", lambda token: env.bot)
+    monkeypatch.setattr(app, "make_dispatcher", lambda conn, cfg: env.dispatcher)
+    monkeypatch.setattr(app, "RECONNECT", 0)
+
+    def run(polling):
+        async def start_polling(*args, **kwargs):
+            await polling()
+
+        monkeypatch.setattr(env.dispatcher, "start_polling", start_polling)
+        asyncio.run(asyncio.wait_for(app.serve(cfg), 5))
+    return run
+
+
+def test_a_start_without_a_connection_waits_for_it(service, env, monkeypatch):
+    """The network may come up after the container, and the whole process used to die."""
+    monkeypatch.setattr(app.pipeline, "run", lambda conn, cfg: None)
+    lost = TelegramNetworkError(method=GetMe(), message="Cannot connect to host api.telegram.org")
+    env.bot._me = None
+    env.on(GetMe).raises(lost, times=2)
+    env.on(SetMyCommands).raises(lost, times=1)
+    polled = []
+
+    async def polling():
+        polled.append(1)
+
+    service(polling)
+    assert polled and env.calls.count(SetMyCommands) == 2
