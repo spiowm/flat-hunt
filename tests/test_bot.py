@@ -61,6 +61,18 @@ def last_text(env):
     return sent[-1].text if sent else ""
 
 
+def press(env, data, message):
+    """A press as the phone sends it: under the message it still shows, even when that one has changed."""
+    query = CallbackQuery(id="1", from_user=User(id=1001, is_bot=False, first_name="Оля"), chat_instance="x",
+                          data=data.pack(), message=message)
+    return env.dispatcher.feed_update(env.bot, Update(update_id=8, callback_query=query))
+
+
+def cards_in(env):
+    """How many cards have been sent, those since replaced by another one included."""
+    return sum("🏠" in m.text for m in env.calls.all(SendMessage))
+
+
 def flats(conn, n, **over):
     for i in range(n):
         put(conn, **({"id": f"olx:{i}", "price": 10000 + i * 100, "street": f"Зелена, {i + 1}",
@@ -544,10 +556,7 @@ def test_a_like_counts_even_under_a_message_too_old_to_edit(env, conn):
     ready(conn)
     flats(conn, 1)
     env.on(AnswerCallbackQuery).returns(True)
-    query = CallbackQuery(id="1", from_user=User(id=1001, is_bot=False, first_name="Оля"), chat_instance="x",
-                          data=Act(do="like", ad="olx:0").pack(),
-                          message=InaccessibleMessage(chat=PRIVATE, message_id=5, date=0))
-    asyncio.run(env.dispatcher.feed_update(env.bot, Update(update_id=8, callback_query=query)))
+    asyncio.run(press(env, Act(do="like", ad="olx:0"), InaccessibleMessage(chat=PRIVATE, message_id=5, date=0)))
     assert store.reactions(conn, 1001) == {"olx:0": "like"}
 
 
@@ -558,9 +567,7 @@ def test_every_button_answers_under_a_message_too_old_to_edit(env, conn, data):
     ready(conn)
     flats(conn, 3)
     env.on(AnswerCallbackQuery).returns(True)
-    query = CallbackQuery(id="1", from_user=User(id=1001, is_bot=False, first_name="Оля"), chat_instance="x",
-                          data=data.pack(), message=InaccessibleMessage(chat=PRIVATE, message_id=5, date=0))
-    asyncio.run(env.dispatcher.feed_update(env.bot, Update(update_id=8, callback_query=query)))
+    asyncio.run(press(env, data, InaccessibleMessage(chat=PRIVATE, message_id=5, date=0)))
     assert env.calls.count(SendMessage) or env.calls.last(AnswerCallbackQuery).text
 
 
@@ -585,7 +592,8 @@ def test_a_press_made_while_the_bot_was_down_still_counts(env, conn, press):
     assert asyncio.run(talk()) == 1
 
 
-def test_two_quick_taps_turn_one_page(env, conn, monkeypatch):
+@pytest.mark.parametrize("button", ["next", "hide", "find", "finish"])
+def test_two_quick_taps_bring_one_card(env, conn, monkeypatch, button):
     ready(conn)
     flats(conn, 4)
 
@@ -594,15 +602,19 @@ def test_two_quick_taps_turn_one_page(env, conn, monkeypatch):
         return True
 
     async def talk():
-        user = person(env)
-        await user.send(screens.FIND)
-        sent = env.calls.count(SendMessage)
+        await person(env).send(screens.FIND)
+        shown, first = env.chat(1001).messages[-1], handlers._lists[(1001, "f")][0]
+        tap = {"next": Nav(what="f", pos=1), "hide": Act(do="hide", ad=first, what="f", pos=0),
+               "find": Go(to="find"), "finish": Go(to="finish", flow=ONBOARDING)}[button]
         monkeypatch.setattr(delivery, "verify", slow)
-        tap = Nav(what="f", pos=1).pack()
-        await asyncio.gather(user.click(tap), user.click(tap))
-        return env.calls.count(SendMessage) - sent
+        before = cards_in(env)
+        await asyncio.gather(press(env, tap, shown), press(env, tap, shown))
+        return cards_in(env) - before
 
-    assert asyncio.run(talk()) <= 1
+    env.on(AnswerCallbackQuery).returns(True)
+
+    assert asyncio.run(talk()) == 1
+    assert not handlers._working
 
 
 @pytest.mark.parametrize("way", ["a button", "a message"])

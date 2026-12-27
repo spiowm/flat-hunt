@@ -3,7 +3,7 @@ import asyncio
 import json
 import logging
 import re
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 
 from aiogram import BaseMiddleware, F, Router
 from aiogram.enums import ChatType
@@ -25,9 +25,22 @@ router.my_chat_member.filter(F.chat.type == ChatType.PRIVATE)
 # The order of the list each person is paging through. Kept in memory: after a
 # restart it is simply computed again.
 _lists: dict[tuple[int, str], list[str]] = {}
-# Messages in which the next card is on its way: the second of two quick taps
-# used to bring a second card
-_turning: set[tuple[int, int]] = set()
+# Messages under which a card is on its way: the second of two quick taps used to
+# bring a second one
+_working: set[tuple[int, int]] = set()
+
+
+@contextmanager
+def _first_tap(query):
+    """Whether nothing is being brought yet by a button of the same message."""
+    this = (query.from_user.id, query.message.message_id)
+    first = this not in _working
+    _working.add(this)
+    try:
+        yield first
+    finally:
+        if first:
+            _working.discard(this)
 
 
 def admit(conn, cfg, who):
@@ -211,27 +224,19 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         # Buttons of an old message, after /delete for example
         await _answer(query, "Спершу обери кімнати й бюджет")
         return await _show(query, _unanswered(prefs), ONBOARDING, conn, cfg, user, prefs)
-    if to in ("finish", "resume"):
-        _activate(conn, cfg, chat_id, prefs)
-    if to == "finish":
-        found = _count(conn, cfg, prefs)
-        store.log_event(conn, chat_id, "onboarded", found=found, **_shape(prefs))
-        await _put(query, f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
-        text = (f"Уже є {cards.flats(found, prefs.rooms)}, ось найкращі. Про нові напишу, щойно з'являться."
-                if found else
-                "Зараз нічого не підходить. Напишу, щойно щось з'явиться. "
-                "Щоб побачити більше, підніми бюджет або збільш відстань у «Фільтрах».")
-        await query.message.answer(text, reply_markup=screens.main_menu())
+    if to in ("finish", "find"):
         await _answer(query)
-        if found:
-            await _page(query.message, "f", 0, conn, cfg, user, prefs, new=True)
+        with _first_tap(query) as first:
+            if first and to == "finish":
+                await _finish(query, conn, cfg, user, prefs)
+            elif first:
+                await _page(query.message, "f", 0, conn, cfg, user, prefs, new=True)
         return
-    if to == "find":
-        await _answer(query)
-        return await _page(query.message, "f", 0, conn, cfg, user, prefs, new=True)
     if to in ("pause", "resume"):
         if to == "pause":
             store.set_user(conn, chat_id, state="paused")
+        else:
+            _activate(conn, cfg, chat_id, prefs)
         store.log_event(conn, chat_id, to)
         await _answer(query, "Сповіщення на паузі" if to == "pause" else "Сповіщення увімкнено")
         return await _show(query, "settings", EDITING, conn, cfg, store.get_user(conn, chat_id), prefs)
@@ -250,6 +255,21 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         return await _answer(query)
     await _show(query, to, flow, conn, cfg, user, prefs)
     await _answer(query)
+
+
+async def _finish(query, conn, cfg, user, prefs):
+    """The questions are answered: start the search and show what there is already."""
+    _activate(conn, cfg, user["chat_id"], prefs)
+    found = _count(conn, cfg, prefs)
+    store.log_event(conn, user["chat_id"], "onboarded", found=found, **_shape(prefs))
+    await _put(query, f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
+    text = (f"Уже є {cards.flats(found, prefs.rooms)}, ось найкращі. Про нові напишу, щойно з'являться."
+            if found else
+            "Зараз нічого не підходить. Напишу, щойно щось з'явиться. "
+            "Щоб побачити більше, підніми бюджет або збільш відстань у «Фільтрах».")
+    await query.message.answer(text, reply_markup=screens.main_menu())
+    if found:
+        await _page(query.message, "f", 0, conn, cfg, user, prefs, new=True)
 
 
 def _shape(prefs):
@@ -479,15 +499,10 @@ async def nav(query, callback_data, conn, cfg, user, prefs):
     if not isinstance(query.message, Message):
         return await _answer(query, OUTDATED)
     await _answer(query)
-    this = (user["chat_id"], query.message.message_id)
-    if this in _turning:
-        return
-    _turning.add(this)
-    try:
-        store.log_event(conn, user["chat_id"], "page", what=callback_data.what, pos=callback_data.pos)
-        await _page(query.message, callback_data.what, callback_data.pos, conn, cfg, user, prefs)
-    finally:
-        _turning.discard(this)
+    with _first_tap(query) as first:
+        if first:
+            store.log_event(conn, user["chat_id"], "page", what=callback_data.what, pos=callback_data.pos)
+            await _page(query.message, callback_data.what, callback_data.pos, conn, cfg, user, prefs)
 
 
 DONE = {"like": "Збережено", "unlike": "Прибрано з обраного", "unhide": "Повернуто",
@@ -535,7 +550,8 @@ async def act(query, callback_data, conn, cfg, user, prefs):
         return await _answer(query, DONE[do])
 
     if do == "photos":
-        return await _photos(query, ad)
+        with _first_tap(query) as first:
+            return await (_photos(query, ad) if first else _answer(query))
     if do == "report":
         await query.message.edit_reply_markup(reply_markup=screens.report_buttons(ad["id"], data.what, data.pos))
         return await _answer(query)
@@ -546,9 +562,12 @@ async def act(query, callback_data, conn, cfg, user, prefs):
         return await _answer(query, DONE.get(do))
     if do == "unhide":
         store.react(conn, chat_id, ad["id"], None)
+        await _answer(query, DONE[do])
         shown = delivery.dress(conn, cfg, ad, prefs)
-        await delivery.edit_card(query.message, shown, prefs, delivery.market_now(conn))
-        return await _answer(query, DONE[do])
+        with _first_tap(query) as first:
+            if first:
+                await delivery.edit_card(query.message, shown, prefs, delivery.market_now(conn))
+        return
     if do in ("hide", "rented", "scam"):
         store.react(conn, chat_id, ad["id"], do)
         await _answer(query, DONE[do])
@@ -559,7 +578,10 @@ async def act(query, callback_data, conn, cfg, user, prefs):
             # Inside a list the next listing takes the place of the hidden one
             if ad["id"] in ids:
                 ids.remove(ad["id"])
-            return await _page(query.message, data.what, data.pos, conn, cfg, user, prefs)
+            with _first_tap(query) as first:
+                if first:
+                    await _page(query.message, data.what, data.pos, conn, cfg, user, prefs)
+            return
         text = f"🙈 Сховано: {cards.escape(ad['street'] or ad['title'] or cards.kind(ad))}, {cards.money(ad['price'])}"
         edit = query.message.edit_caption if query.message.photo else query.message.edit_text
         await edit(**{"caption" if query.message.photo else "text": text},
