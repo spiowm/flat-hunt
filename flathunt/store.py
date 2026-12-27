@@ -200,13 +200,17 @@ def draft(conn):
     work.row_factory = sqlite3.Row
     try:
         conn.backup(work)
-        before = {row["id"]: row for row in work.execute("SELECT * FROM ads")}
+        # What has been gone for long is there to compare with, but nobody looks at its verdict
+        month_ago = (datetime.now(UTC) - timedelta(days=31)).isoformat(timespec="seconds")
+        before = {row["id"]: row for row in work.execute(
+            """SELECT * FROM ads WHERE ifnull(misses, 0) < ? OR last_seen > ?
+               OR dup_of IS NOT NULL OR source_group IS NOT NULL""", (MISS_LIMIT, month_ago))}
         yield work
         changes = {}             # gathered first: the first write locks the others out
-        for row in map(dict, work.execute("SELECT * FROM ads")):
-            old = before[row["id"]]
-            if changed := {k: v for k, v in row.items() if v != old[k]}:
-                changes[row["id"]] = changed
+        for ad_id, old in before.items():
+            row = get_ad(work, ad_id)
+            if row != old:
+                changes[ad_id] = {k: v for k, v in dict(row).items() if v != old[k]}
         for ad_id, changed in changes.items():
             conn.execute(f"UPDATE ads SET {', '.join(f'{k} = ?' for k in changed)} WHERE id = ?",
                          [*changed.values(), ad_id])
