@@ -634,3 +634,15 @@ def test_a_price_that_rose_again_is_no_longer_a_discount(conn):
 def test_a_flat_of_one_isolated_room_is_still_a_flat(cfg):
     assert match.unfit(base_ad(description="Квартира складається з однієї ізольованої кімнати та кухні"), cfg) is None
     assert match.unfit(base_ad(description="Оренда ізольованої кімнати 15 м² в квартирі"), cfg)
+
+
+@pytest.mark.parametrize("ad,named", [
+    ({"is_business": 0}, False), ({"is_business": 1}, True), ({"is_business": 1, "commission": "немає"}, False),
+    ({"is_business": 0, "commission": "половина"}, True),
+])
+def test_the_card_names_the_fee_only_when_it_is_in_the_sum(cfg, ad, named):
+    """An owner who said nothing about a fee was shown "with utilities and the fee"."""
+    ad = base_ad(**ad)
+    ad["cost"] = match.real_cost(ad, cfg)
+    text = cards.card(ad, Prefs(rooms=[1], price_max=15000))
+    assert "з комуналкою" in text and ("й комісією" in text) == named

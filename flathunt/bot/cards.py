@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from html import escape
 
 from .. import layout, market, room
-from ..match import EXACT, payers_of
+from ..match import EXACT, fee, payers_of
 from ..prefs import FAMILY, ROOM
 
 CAPTION_LIMIT = 1024
@@ -199,7 +199,7 @@ def card(ad, prefs, prices=None, note=None):
         # One honest number: utilities and the fee spread over the first year
         who = " з людини" if payers > 1 else ""
         lines[-1] += f"  →  ≈{money(ad['cost'])}{who} з комуналкою" + (
-            "" if ad.get("commission") == "немає" else " й комісією")
+            " й комісією" if fee({"commission": None, "is_business": None, **ad}) else "")
 
     facts = []
     if ad.get("area"):
