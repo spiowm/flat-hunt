@@ -2,8 +2,11 @@
 import json
 
 import pytest
+import requests
 
 from flathunt import llm
+
+from .conftest import put
 
 KEY = "secret-key"
 TEXT = "Здам квартиру на Чцпринки, 7. Без комісії. Є генератор. Депозит за 1 місяць."
@@ -41,6 +44,38 @@ def model(cfg, monkeypatch):
 
     monkeypatch.setattr(llm.requests, "post", post)
     return answers, calls
+
+
+def ads(conn, count):
+    return [put(conn, id=f"olx:{i}", title="Здам 1к", description=TEXT) for i in range(count)]
+
+
+def state(conn):
+    return {tuple(r) for r in conn.execute("SELECT llm_done, llm_tries FROM ads")}
+
+
+@pytest.mark.parametrize("down", [
+    Answer("RESOURCE_EXHAUSTED", 429), Answer("INTERNAL", 500), Answer("UNAVAILABLE", 503),
+    Answer("PERMISSION_DENIED", 403),
+    requests.Timeout(), requests.ConnectionError(),
+])
+def test_an_outage_is_not_a_fault_of_the_text(conn, cfg, model, down):
+    """Half an hour of 503 used to write off the forty best listings for good."""
+    answers, calls = model
+    answers.append(down)
+    ids = ads(conn, 10)
+    for _ in range(4):
+        assert llm.enrich(conn, cfg, ids) == 0
+    assert state(conn) == {(0, 0)}
+    assert len(calls) == 4 * llm.PATIENCE, "a minute of timeout for each of forty is most of an hour"
+    answers[:] = [said(GOOD)]
+    assert llm.enrich(conn, cfg, ids) == 10
+    assert state(conn) == {(1, 0)}
+
+
+def test_one_failure_does_not_stop_the_rest(conn, cfg, model):
+    model[0].extend([Answer("", 503), said(GOOD)])
+    assert llm.enrich(conn, cfg, ads(conn, 5)) == 4
 
 
 def test_only_the_fields_and_values_of_the_schema(cfg, model):

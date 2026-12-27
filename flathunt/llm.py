@@ -21,6 +21,7 @@ from . import store
 log = logging.getLogger(__name__)
 
 SERVICE = "gemini"
+PATIENCE = 3           # failures in a row after which the rest wait for the next pass
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
@@ -60,8 +61,12 @@ def enabled(cfg):
     return bool(cfg.get("llm", {}).get("gemini_key"))
 
 
+class Unavailable(Exception):
+    """The model did not answer. That says nothing about the description."""
+
+
 def analyse(cfg, title, description, is_business=None):
-    """Return a dict matching the schema, or None on failure."""
+    """Return a dict matching the schema, or None when there is no answer for this very text."""
     key = cfg["llm"]["gemini_key"]
     model = cfg["llm"]["model"]
     body = {
@@ -78,16 +83,18 @@ def analyse(cfg, title, description, is_business=None):
     }
     try:
         r = requests.post(ENDPOINT.format(model=model), headers={"x-goog-api-key": key}, json=body, timeout=60)
-        if not r.ok:
-            log.warning("gemini answered %s: %s", r.status_code, r.text[:200])
-            return None
-        payload = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        data = _sane(json.loads(payload))
-        _grounded(data, f"{title} {description}", is_business)
-        return data
+    except requests.RequestException as exc:
+        raise Unavailable(type(exc).__name__) from exc
+    if not r.ok:
+        log.warning("gemini answered %s: %s", r.status_code, r.text[:200])
+        raise Unavailable(str(r.status_code))
+    try:
+        data = _sane(json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"]))
     except Exception as exc:
-        log.warning("gemini failed: %s", type(exc).__name__)
+        log.warning("gemini gave no answer: %s", type(exc).__name__)
         return None
+    _grounded(data, f"{title} {description}", is_business)
+    return data
 
 
 # Months above this are a sum of money that got into the wrong field
@@ -217,18 +224,30 @@ def enrich(conn, cfg, ad_ids):
     The caller picks the listings: a description nobody would ever be shown is
     not worth the money.
     """
-    done = 0
+    done = failures = 0
     for ad_id in ad_ids:
         row = store.get_ad(conn, ad_id)
         if row is None or row["llm_done"]:
             continue
-        data = analyse(cfg, row["title"], row["description"], row["is_business"])
+        if failures >= PATIENCE:
+            log.warning("gemini does not answer, the rest waits for the next pass")
+            break
+        try:
+            data = analyse(cfg, row["title"], row["description"], row["is_business"])
+        except Unavailable as exc:
+            # The model is down or the quota is over. Three such passes used to
+            # write off forty best listings for good
+            log.warning("gemini failed: %s", exc)
+            failures += 1
+            continue
         if data is None:
-            # A failure is not retried on every pass, only a few times
+            # This text has no answer. It is tried a few times, not on every pass
             conn.execute("UPDATE ads SET llm_done = CASE WHEN llm_tries >= 2 THEN -1 ELSE 0 END, "
                          "llm_tries = llm_tries + 1 WHERE id = ?", (ad_id,))
             conn.commit()
+            failures += 1
             continue
+        failures = 0
 
         ad = {"id": ad_id, "street": row["street"]}
         apply_to(ad, data)
