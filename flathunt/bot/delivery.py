@@ -53,7 +53,7 @@ def dress(conn, cfg, row, prefs):
     ad["walk_exact"] = walk is not None
     ad["walk"] = walk if walk is not None else match.walk_estimate(ad, prefs)
     ad["score"] = match.score(ad, prefs, cfg, ad["walk"])
-    ad["cost"] = match.real_cost(ad, cfg, prefs.payers)
+    ad["cost"] = match.real_cost(ad, cfg, match.payers_of(ad, prefs))
     return ad
 
 

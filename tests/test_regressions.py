@@ -617,7 +617,7 @@ def test_an_adjoining_bathroom_is_not_a_walk_through_room(text, expected):
 def test_those_named_in_the_same_sentence_are_not_refused(cfg, who, text, welcome):
     prefs = Prefs(rooms=[1], price_max=15000)
     prefs.set_household(who)
-    assert (match._wrong_tenant(match.text_of(base_ad(description=text)), prefs) is None) == welcome
+    assert (match.reject(base_ad(description=text), prefs) is None) == welcome
 
 
 def test_a_price_that_rose_again_is_no_longer_a_discount(conn):

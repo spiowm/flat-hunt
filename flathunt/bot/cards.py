@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from html import escape
 
 from .. import layout, market
-from ..match import EXACT
+from ..match import EXACT, payers_of
 from ..prefs import FAMILY
 
 CAPTION_LIMIT = 1024
@@ -184,7 +184,7 @@ def card(ad, prefs, prices=None, note=None):
     lines += [f"🏠 <b>{escape(head)}</b> · {escape(str(where))}", ""]
 
     lines.append(f"💰 <b>{money(ad['price'])}</b>")
-    payers = prefs.payers
+    payers = payers_of(ad, prefs)
     if ad.get("cost") and (payers > 1 or round(ad["cost"]) > ad["price"]):
         # One honest number: utilities and the fee spread over the first year
         who = " з людини" if payers > 1 else ""

@@ -11,8 +11,8 @@ from one person's university and an hour from another's office.
 """
 import re
 
-from . import geo, layout, risk
-from .prefs import COUPLE, FAMILY, FRIENDS, SOLO
+from . import geo, layout, risk, room
+from .prefs import COUPLE, FAMILY, FRIENDS, ROOM, SOLO
 
 GOOD_RENOVATION = ("євроремонт", "дизайнерськ", "авторськ", "після ремонту", "новий ремонт")
 OK_RENOVATION = ("житловий стан", "косметичний")
@@ -56,15 +56,15 @@ def _any(text, words):
 
 def unfit(ad, cfg):
     """Reason to hide a listing from everybody, or None."""
-    text = text_of(ad)
+    text, is_room = text_of(ad), ad.get("rooms") == ROOM
     haystack = f"{text} {(ad.get('restrictions') or '').lower()}"
-    for bad in cfg.get("exclude_text") or []:
+    for bad in (cfg.get("exclude_text") or []) + (cfg.get(f"exclude_from_{'rooms' if is_room else 'flats'}") or []):
         if bad in haystack:
             return f"text: {bad}"
     for bad in cfg.get("exclude_title") or []:
         if bad in (ad.get("title") or "").lower():
             return f"title: {bad}"
-    if ad.get("price") and ad["price"] < cfg.get("min_price", 0):
+    if ad.get("price") and ad["price"] < cfg.get("min_price_room" if is_room else "min_price", 0):
         return "not a monthly price"
 
     floor_days = (cfg.get("account_age") or {}).get("reject_below_days")
@@ -82,9 +82,14 @@ def unfit(ad, cfg):
     return None
 
 
-def _wrong_tenant(text, prefs):
+def _wrong_tenant(ad, prefs):
     """The landlord wants somebody else. Such a listing only wastes a phone call."""
-    who = prefs.household
+    text, who = f"{text_of(ad)} {(ad.get('restrictions') or '').lower()}", prefs.household
+    if ad.get("rooms") == ROOM:
+        if who in (COUPLE, FAMILY) and room.for_one(ad) and not INVITED[who].search(room.asked(ad)):
+            return "single occupant only"
+        if who == FRIENDS:
+            who = SOLO                # each of them looks for a room of their own
     for unwanted, phrases, reason in (
             ((COUPLE, FAMILY, FRIENDS), SOLO_ONLY + WOMEN_ONLY, "single occupant only"),
             ((SOLO, FRIENDS), FAMILY_ONLY, "families only"),
@@ -112,7 +117,7 @@ def reject(ad, prefs, walk=None):
         return "over budget"
     if prefs.price_min and price < prefs.price_min:
         return "under budget"
-    if prefs.rooms and rooms and min(rooms, 4) not in prefs.rooms:
+    if prefs.rooms and rooms is not None and min(rooms, 4) not in prefs.rooms:
         return "rooms"
     if prefs.districts and ad.get("district") and ad["district"] not in prefs.districts:
         return "district"
@@ -129,7 +134,7 @@ def reject(ad, prefs, walk=None):
     if prefs.separate and ad.get("layout_status") == layout.NO:
         return "walk-through rooms"
 
-    why = _wrong_tenant(f"{text_of(ad)} {(ad.get('restrictions') or '').lower()}", prefs)
+    why = _wrong_tenant(ad, prefs)
     if why:
         return why
 
@@ -166,12 +171,18 @@ def real_cost(ad, cfg, payers=1):
     total = float(price)
     if ad.get("utilities") != "входить":
         table = cfg.get("utilities_estimate") or {}
-        total += float(table.get(min(ad.get("rooms") or 1, 4), 2000))
+        rooms = 1 if ad.get("rooms") is None else min(ad["rooms"], 4)
+        total += float(table.get(rooms, 2000))
 
     total += fee({"commission": None, "is_business": None, **ad})
     if total == price:
         return round(total / max(1, payers))
     return round(total / max(1, payers) / 100) * 100       # an estimate, and it should look like one
+
+
+def payers_of(ad, prefs):
+    """How many people split this rent. Friends take a room each, so one room is not split."""
+    return 1 if ad.get("rooms") == ROOM and prefs.household == FRIENDS else prefs.payers
 
 
 def score(ad, prefs, cfg, walk=None):
@@ -230,7 +241,7 @@ def score(ad, prefs, cfg, walk=None):
         if _any(text, STUDIO):
             pts -= 12
     # Two people in a one-room flat is normal for a couple, not for friends
-    if prefs.household == FRIENDS and (ad.get("rooms") or 0) < prefs.people:
+    if prefs.household == FRIENDS and ad.get("rooms") != ROOM and (ad.get("rooms") or 0) < prefs.people:
         pts -= 10
 
     # Listed for a long time: the market has already seen it and passed
@@ -274,7 +285,7 @@ def rank(ads, prefs, cfg, routes=None):
             continue
         ad["walk"] = walk
         ad["score"] = score(ad, prefs, cfg, walk)
-        ad["cost"] = real_cost(ad, cfg, prefs.payers)
+        ad["cost"] = real_cost(ad, cfg, payers_of(ad, prefs))
         out.append(ad)
     out.sort(key=lambda a: (-a["score"], a["walk"] if a["walk"] is not None else 999, a["price"]))
     return out

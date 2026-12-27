@@ -25,13 +25,15 @@ collector:
   delay: 2.5               # seconds between requests to one site
   photo_hashes_per_pass: 400
 
-# Never shown to anybody. Looked up in the title, the description and the notes.
-# People post storage units, dormitories and rooms in shared flats under "flats".
+# Never shown to anybody. Looked up in the title, the description and the notes
 exclude_text:
   - подобово
   - подобову
   - погодинно
   - посуточно
+# People post dormitories and rooms in shared flats under "flats". Among rooms
+# the same words mean exactly what is being looked for
+exclude_from_flats:
   - гуртожит
   - общежит
   - підселен
@@ -42,12 +44,21 @@ exclude_text:
   - ізольованої кімнати
   - кімната в 2
   - кімната у 3
+# A bed among strangers is not a room, and "3000 на тиждень" is not a month
+exclude_from_rooms:
+  - ліжко-місц
+  - ліжкомісц
+  - ліжко місц
+  - койко
+  - 00 на тиждень
 exclude_title:
   - комірк
   - кладовк
   - комора в
 # Below this there are only storage units, daily rates and typos
 min_price: 3500
+# The cheapest honest room asks 3000, and the storage unit among them 2250
+min_price_room: 2500
 
 # Lowers the score, but does not hide the listing
 penalise_text:
@@ -70,8 +81,11 @@ account_age:
 layout:
   small_three_room_m2: 65
 
-# Monthly utilities by room count when they are not in the price, yearly average
+# Monthly utilities by room count when they are not in the price, yearly average.
+# 0 is a room, one person's share: a third of a three-room flat is a thousand,
+# and the landlords who name a sum say 500 to 800
 utilities_estimate:
+  0: 800
   1: 1800
   2: 2400
   3: 3000

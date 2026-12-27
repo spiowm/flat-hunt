@@ -14,7 +14,7 @@ from aiohttp import web
 
 from . import geo, market, store
 from .bot import cards, delivery, handlers, screens
-from .match import EXACT
+from .match import EXACT, payers_of
 from .prefs import DISTRICTS, Prefs
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ def _brief(ad, prefs, prices, reacted, viewed):
     exact = ad.get("street_conf") in EXACT
     return {
         "id": ad["id"], "url": ad["url"], "title": ad["title"],
-        "price": ad["price"], "cost": ad["cost"], "payers": prefs.payers,
+        "price": ad["price"], "cost": ad["cost"], "payers": payers_of(ad, prefs),
         "rooms": ad["rooms"], "area": ad["area"], "floor": ad["floor"], "total_floors": ad["total_floors"],
         "address": ad["street"], "district": ad["district"],
         "lat": ad["lat"], "lon": ad["lon"],

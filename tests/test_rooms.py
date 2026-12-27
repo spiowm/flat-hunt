@@ -2,8 +2,8 @@
 
 import pytest
 
-from flathunt import dedup, llm, market, room, store
-from flathunt.prefs import ROOM
+from flathunt import dedup, layout, llm, market, match, room, store
+from flathunt.prefs import COUPLE, FRIENDS, ROOM, Prefs
 
 from .conftest import base_ad, put
 from .test_bot import env, flats, person, saved_prefs  # noqa: F401
@@ -12,6 +12,64 @@ from .test_web import FILTERS, ask  # noqa: F401
 
 def a_room(**over):
     return base_ad(**({"rooms": ROOM, "price": 6000, "area": None} | over))
+
+
+# --------------------------------------------------------------------------
+# Hiding, conditions and the price
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ad,reason", [
+    ({"title": "Підселення, здам кімнату в 2-кімнатній"}, None),
+    ({"title": "Окрема кімната в гуртожитку"}, None),
+    ({"price": 3000}, None),
+    ({"price": 2000}, "not a monthly price"),
+    ({"title": "Кімната подобово"}, "text: подобово"),
+    ({"title": "Ліжко-місце в центрі"}, "text: ліжко-місц"),
+    ({"description": "Ціна 3000 на тиждень"}, "text: 00 на тиждень"),
+])
+def test_words_that_hide_rooms_among_flats_do_not_hide_rooms(cfg, ad, reason):
+    assert match.unfit(a_room(**ad), cfg) == reason
+
+
+def test_the_same_words_still_hide_a_room_posted_as_a_flat(cfg):
+    assert match.unfit(base_ad(title="Здам кімнату"), cfg) == "text: здам кімнату"
+    assert match.unfit(base_ad(price=3000), cfg) == "not a monthly price"
+
+
+def test_room_is_shown_only_to_those_who_look_for_one():
+    flat_hunter, room_hunter = Prefs(rooms=[1, 4], price_max=20000), Prefs(rooms=[ROOM], price_max=20000)
+    assert match.reject(a_room(), flat_hunter) == "rooms"
+    assert match.reject(a_room(), room_hunter) is None
+    assert match.reject(base_ad(), room_hunter) == "rooms"
+    assert match.reject(base_ad(rooms=None), room_hunter) is None, "an unknown size is not a zero"
+
+
+def test_a_couple_does_not_call_about_a_room_for_one():
+    couple = Prefs(rooms=[ROOM], price_max=20000, household=COUPLE)
+    assert match.reject(a_room(title="Кімната для дівчини"), couple) == "single occupant only"
+    assert match.reject(a_room(title="Кімната для пари"), couple) is None
+    assert match.reject(a_room(description="Для дівчини або пари"), couple) is None
+    # Friends take a room each, so each of them is one person
+    friends = Prefs(rooms=[ROOM], price_max=20000, household=FRIENDS, people=2, separate=True)
+    assert match.reject(a_room(title="Кімната для дівчини"), friends) is None
+
+
+def test_utilities_of_a_room_are_for_one_person_and_friends_do_not_split_it(cfg):
+    friends = Prefs(rooms=[ROOM, 3], price_max=20000, household=FRIENDS, people=3)
+    ad = a_room(commission="немає")
+    assert match.real_cost(ad, cfg) == 6000 + cfg["utilities_estimate"][ROOM]
+    assert match.payers_of(ad, friends) == 1
+    assert match.payers_of(base_ad(rooms=3), friends) == 3
+
+
+def test_friends_do_not_lose_points_on_a_room(cfg):
+    alone = Prefs(rooms=[ROOM], price_max=9000)
+    friends = Prefs(rooms=[ROOM], price_max=9000, household=FRIENDS, people=3, separate=True)
+    assert match.score(a_room(), friends, cfg) == match.score(a_room(), alone, cfg)
+
+
+def test_layout_of_the_flat_says_nothing_about_the_room():
+    assert layout.status(a_room(layout="Суміжна", separate_rooms="ні")) is None
 
 
 # --------------------------------------------------------------------------
