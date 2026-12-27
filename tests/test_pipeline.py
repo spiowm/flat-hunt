@@ -1,7 +1,11 @@
 """One pass from the outside: what people see while it runs and after it."""
+import logging
+import os
+import sys
+
 import pytest
 
-from flathunt import pipeline, risk, store
+from flathunt import cli, pipeline, risk, settings, store
 from flathunt.found import Found
 
 from .conftest import base_ad, put
@@ -108,3 +112,39 @@ def test_a_copy_goes_together_with_its_original(conn, cfg, monkeypatch):
     pipeline.crawl(conn, cfg)
     pipeline.judge(conn, cfg)
     assert not store.live_ads(conn), "LUN goes on showing it, OLX does not"
+
+
+# --------------------------------------------------------------------------
+# The command line and the log
+# --------------------------------------------------------------------------
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    """An environment of its own, so that nothing leaks from the machine or stays after the test."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", {})
+    root = logging.getLogger()
+    before = root.handlers[:], root.level
+    yield os.environ
+    for handler in set(root.handlers) - set(before[0]):
+        handler.close()
+    root.handlers[:], root.level = before
+
+
+def test_the_log_is_set_up_from_the_env_file(conn, env, tmp_path, monkeypatch):
+    """It used to be set up before the file was read, so LOG_DIR from there meant nothing."""
+    (tmp_path / ".env").write_text(f"# comment\nLOG_DIR={tmp_path / 'logs'}\nLOG_LEVEL=\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["flat-hunt", "stats"])
+    cli.main()
+    logging.getLogger("flathunt").info("written")
+    assert "written" in (tmp_path / "logs" / "flat-hunt.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_settings_without_a_file_and_with_empty_variables(env, value):
+    if value is not None:
+        env |= dict.fromkeys(("TELEGRAM_TOKEN", "ADMIN_CHAT_ID", "WEBAPP_URL", "GEMINI_API_KEY", "GEMINI_MODEL"), value)
+    env["FLAT_HUNT_ENV"] = "missing"
+    cfg = settings.load()
+    assert cfg["bot"]["token"] == cfg["bot"]["admin_id"] == cfg["llm"]["gemini_key"] == ""
+    assert cfg["llm"]["model"] == "gemini-3.5-flash-lite"

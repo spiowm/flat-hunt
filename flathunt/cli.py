@@ -25,7 +25,6 @@ def cmd_collect(args):
 
 
 def cmd_stats(_):
-    settings.load_env()
     print(re.sub(r"</?b>", "", stats.report(store.connect())))
 
 
@@ -45,6 +44,7 @@ def main():
     sub.add_parser("stats", help="people, listings and sources in numbers").set_defaults(func=cmd_stats)
 
     args = ap.parse_args()
+    settings.load_env()                    # LOG_DIR and LOG_LEVEL may be there
     log.setup(os.environ.get("LOG_DIR"))
     logging.captureWarnings(True)
     args.func(args)

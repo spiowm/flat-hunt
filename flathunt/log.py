@@ -12,7 +12,7 @@ FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 
 
 def setup(directory=None):
-    level = os.environ.get("LOG_LEVEL", "INFO").upper()
+    level = (os.environ.get("LOG_LEVEL") or "INFO").upper()
     handlers = [logging.StreamHandler()]
     if directory:
         Path(directory).mkdir(parents=True, exist_ok=True)
