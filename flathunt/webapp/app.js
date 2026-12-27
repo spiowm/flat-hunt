@@ -386,8 +386,14 @@ function dismiss(ad, kind, text) {
   });
 }
 
+let hiddenAt = -Infinity;
 const hideButton = (ad) => h('button', {
-  type: 'button', class: 'tap', 'aria-label': 'Сховати', onclick: () => dismiss(ad, 'hide', 'Сховано'),
+  type: 'button', class: 'tap', 'aria-label': 'Сховати', onclick: () => {
+    // The next card comes up under the finger, and a double tap must not hide it too
+    if (performance.now() - hiddenAt < 500) return;
+    hiddenAt = performance.now();
+    dismiss(ad, 'hide', 'Сховано');
+  },
 }, icon('i-hide'));
 
 // ---------------------------------------------------------------- lists
