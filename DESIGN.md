@@ -45,6 +45,7 @@ System font. 16/1.45 for text, 14 for hints, 12 for tab labels, 17/600 for secti
 - **Switch**: one condition that is on or off.
 - **Button** (`.btn`): outline by default. `.main` is filled, one per screen, and it says what will happen: "Показати 143 квартири".
 - **Card**: photo, price, real cost, facts, address, way on foot, at most two reasons for and two against. No frame.
+- **Other listings** (`.copies`): the same flat elsewhere, a price and a site per row, cheapest first. The whole row opens the site.
 - **Price scale**: what flats of this size usually cost in the middle, the flat as a dot, ends at ±50%.
 - **Map**: a filled tag is an exact house, an outlined one is only a street, a circle is a group, a flag on a stem is the person's own place. A flat known only by its district, or without a point, is counted in words and never drawn.
 - **Message** (`#toast`): what has happened, with the way back when there is one.
