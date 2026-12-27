@@ -56,7 +56,7 @@ One process runs the bot, the web app and the collector. Every ten minutes it re
 
 - **Facts and opinions are separate.** A row in `ads` holds only what is true for everybody. How well a flat fits is computed for each person from their preferences, so one pass serves any number of people. [`match.py`](flathunt/match.py) · [`prefs.py`](flathunt/prefs.py)
 - **Junk goes first.** Under "flats" people post storage units, dormitories, daily rent and rooms in shared flats. [`config.yaml`](config.yaml)
-- **Duplicates are merged, not dropped.** Listings are linked by URL, by address with the same numbers and by a perceptual hash of the first photo. Of 3,700 listings about 1,360 turned out to be copies. The card inherits what the copies know about the flat, an exact address or photo categories, but never what belongs to another seller. [`dedup.py`](flathunt/dedup.py)
+- **Duplicates are merged, not dropped.** Listings are linked by URL, by address with the same numbers, by the text of the description and by a perceptual hash of the first photo. Of 3,700 listings about 1,480 turned out to be copies. The card inherits what the copies know about the flat, an exact address or photo categories, but never what belongs to another seller. [`dedup.py`](flathunt/dedup.py)
 - **Delivery checks reality.** Before a card is sent, the link is opened to see that the listing still exists, and the estimated walk is replaced with a routed one. [`delivery.py`](flathunt/bot/delivery.py)
 - **Actions are logged, people are not.** Button presses go to an events table for 90 days, so it is visible which screens work. Typed texts and coordinates never get there, and `/delete` erases a person completely.
 
@@ -85,21 +85,21 @@ The problems that were not obvious up front and how they were solved.
 
 **A word means nothing outside its sentence.** "Adjoining bathroom" and "a closed yard with no through passage" marked half of the walk-through flats, and people who rent together never saw them: 252 flats became 128. "For one person or a couple" was read as a refusal to couples. Every such rule is now checked against all descriptions in the database, not against the example it was written for. [`layout.py`](flathunt/layout.py) · [`match.py`](flathunt/match.py)
 
-**Seller account age is the cheapest scam signal.** In the same crawl 34 "owners" with accounts under a month old had descriptions in one style and prices just below the market. Accounts younger than three days are hidden outright, younger than a month are hidden as high risk.
+**Seller account age is the cheapest scam signal.** In the same crawl 34 "owners" with accounts under a month old had descriptions in one style and prices just below the market. Accounts younger than three days are hidden outright, younger than a month are hidden as high risk. But accounts grow old: six of them, on the site for seven to ten months, kept 208 listings with template texts and photos taken from one another. A cheap flat is gone in days, so a seller whose every flat is below the market and stays there for months is hidden too. [`risk.py`](flathunt/risk.py)
 
 **Cloudflare filters by TLS fingerprint, not headers.** From Fedora a plain `requests` call to OLX got 200; from a Debian container it got 403 from the same IP. Debian's OpenSSL orders ciphers differently, and Cloudflare recognises the handshake. The collectors use `curl_cffi`, which reproduces a real Chrome handshake.
 
-**A point on the map is not always an address.** OLX gives the district centre, DIM.RIA blurs the point when the seller hides the house number, and LUN passes the district centre of OLX listings off as exact coordinates. Such points are recognised, the street is geocoded instead, and the interface shows a circle rather than a pin. [`geo.py`](flathunt/geo.py)
+**A point on the map is not always an address.** OLX gives the district centre, DIM.RIA blurs the point when the seller hides the house number, and LUN passes the district centre of OLX listings off as exact coordinates. Such points are recognised, the street is geocoded instead, and the interface shows a circle rather than a pin. And a geocoder answers a street without a house number with any piece of it, 1.2 km away on average over 646 known addresses. The middle of the flats already known on that street misses by 0.6. [`geo.py`](flathunt/geo.py)
 
 **The public OSRM server silently answers walking requests by car.** Routes come from the FOSSGIS server with a real foot profile. It allows a request a second, so a straight line with a detour factor filters the list, and the route is requested only for cards about to be shown. The factor was measured on 534 address pairs: 1.1 loses no flats, 1.3 loses up to 25.
 
 **Missing from a page is not missing from the site.** Absence is counted per source and room count, only after a list has been read to the end, and only the second absence in a row removes a listing. Every shortcut here once hid half of the database.
 
-**A failure likes to look like an answer.** A site in trouble returns 200 with an empty page, which reads as "everything has been taken down". A geocoder timeout reads as "no such street". So a list much shorter than the last one proves nothing, and an address stays unplaced until the geocoder has really answered. [`pipeline.py`](flathunt/pipeline.py)
+**A failure likes to look like an answer.** A site in trouble returns 200 with an empty page, which reads as "everything has been taken down". A geocoder timeout reads as "no such street". So a list much shorter than the last one proves nothing, and an address stays unplaced until the geocoder has really answered. LUN streams long texts apart from the listing and leaves a reference in their place: 397 of 1,406 descriptions were saved as `$66`, and nothing looked broken. [`pipeline.py`](flathunt/pipeline.py) · [`lun.py`](flathunt/lun.py)
 
 **Signing up must not bring forty messages.** Whatever is on the market when filters are saved goes to the list, and only later arrivals are pushed.
 
-There are 265 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
+There are 654 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
 
 ## Sources
 
