@@ -35,8 +35,17 @@ def kind_of(raw):
     if not found:
         return "вулиця"             # "Плугова вулиця" is not a square, nor "Природна" an avenue
     return "проспект" if found.group("avenue") else "площа"
-# House number right after the name: the point is then much more precise
-HOUSE_RE = re.compile(r"\s*,?\s*(\d{1,3}[А-ЯA-Zа-яa-z]?)\b")
+
+
+# House number right after the name: the point is then much more precise. What
+# follows a street is as often a price, minutes, a floor or the number of rooms
+HOUSE_RE = re.compile(
+    r"[ \t]*,?[ \t]*(?:(?i:будинок|буд\.?|№)[ \t]*)?(?P<number>\d{1,3})(?!\d)"
+    r"(?!к(?!\d)|[йх]\b|м\b(?![).])|[ \t]+м\b(?!\.?[ \t]*Льв)|[.,]\d|[ \t]\d{3}\b|[ \t]*[$€₴]|-(?:на|но|х|ох|ти|га|ма)\b"
+    r"|[ \t-]*(?i:пр?ов|кім|к\.?[ \t]*кв|кв\.?[ \t]*м|м[²2]|м\.?[ \t]*кв|метр|хв|мин|гр[ин.]|дол|тис|у\.[ \t]*о|євро|usd))"
+    r"(?:[ \t]*/[ \t]*(?P<of>\d{1,2})\b)?"
+    r"(?:-?(?P<letter>[А-ЯІЇЄҐа-яіїєґ])\b(?!')|[ \t](?P<apart>[АБГДЕЖ]\b|[АБВГабвг](?=[ \t]*(?:[.,;)\n]|$))))?"
+)
 
 # City bounds cut off geocoder misses (otherwise Stryiska from Lviv is found
 # near Drohobych). The box alone is too big: suburban villages fit inside, and
@@ -89,15 +98,21 @@ def _expand(text):
     return ABBREV_RE.sub(lambda m: ABBREV[m.group(1).lower()] + " ", text)
 
 
+def _house(text, at):
+    m = HOUSE_RE.match(text, at)
+    # "5/9" is the floor, while "60/12" is a building of a large estate
+    if not m or (m.group("of") and int(m.group("number")) <= int(m.group("of"))):
+        return None
+    return m.group("number") + (m.group("letter") or m.group("apart") or "").upper()
+
+
 def extract_street(title, description):
     """Return (name, house_number|None, confidence, kind)."""
     text = _expand(f"{title} . {description or ''}")
     m = STREET_RE.search(text)
     if m:
         name = TRAILING_INITIAL.sub("", m.group("name").strip(" .,")).strip(" .,-")
-        tail = text[m.end():m.end() + 12]
-        h = HOUSE_RE.match(tail)
-        return name or None, (h.group(1) if h else None), "вул", kind_of(m.group("kind"))
+        return name or None, _house(text, m.end()), "вул", kind_of(m.group("kind"))
     return None, None, None, "вулиця"
 
 
