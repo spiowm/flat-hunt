@@ -351,10 +351,14 @@ async def index(_):
 
 
 async def health(request):
-    """For the container: the collector must have brought something recently."""
-    last = request.app[CONN].execute("SELECT max(ts) ts FROM runs WHERE fetched > 0").fetchone()["ts"]
-    fresh = last is not None and datetime.now(UTC) - datetime.fromisoformat(last) < STALE
-    return web.json_response({"last_run": last}, status=200 if fresh else 503)
+    """For the container: the collector must have brought something recently, and what it
+    brought must have been judged. Until then a new listing is hidden from everybody."""
+    conn, limit = request.app[CONN], (datetime.now(UTC) - STALE).isoformat(timespec="seconds")
+    last = conn.execute("SELECT ts FROM runs WHERE fetched > 0 ORDER BY rowid DESC LIMIT 1").fetchone()
+    stuck = conn.execute("""SELECT count(*) FROM ads WHERE unfit = 'not checked yet' AND first_seen < ?
+                            AND ifnull(misses, 0) < ?""", (limit, store.MISS_LIMIT)).fetchone()[0]
+    fine = last is not None and last["ts"] > limit and not stuck
+    return web.json_response({"last_run": last and last["ts"], "not_judged": stuck}, status=200 if fine else 503)
 
 
 def build(conn, cfg):

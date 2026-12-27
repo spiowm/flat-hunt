@@ -10,10 +10,10 @@ from urllib.parse import urlencode
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from flathunt import geo, store, web
+from flathunt import geo, pipeline, store, web
 from flathunt.bot import delivery
 
-from .conftest import put
+from .conftest import base_ad, put
 
 FILTERS = {"rooms": [1, 2], "price_min": 8000, "price_max": 15000, "household": "solo", "quality": "all"}
 
@@ -225,6 +225,17 @@ def test_health_notices_a_dead_collector(ask, conn):
     conn.execute("UPDATE runs SET ts = '2026-01-01T00:00:00+00:00'")
     store.log_run(conn, "olx", 0, 0, note="error: 403")
     assert ask(("GET", "/health"))[0][0] == 503, "a crawl that brings nothing is not health"
+
+
+def test_health_notices_that_new_listings_are_not_judged(ask, conn, cfg):
+    store.log_run(conn, "olx", 10, 1)
+    pipeline.save(conn, [base_ad()], cfg)
+    assert ask(("GET", "/health"))[0][0] == 200, "a pass is still going on"
+    conn.execute("UPDATE ads SET first_seen = '2026-01-01T00:00:00+00:00'")
+    status, body = ask(("GET", "/health"))[0]
+    assert (status, body["not_judged"]) == (503, 1)
+    pipeline.judge(conn, cfg)
+    assert ask(("GET", "/health"))[0][0] == 200
 
 
 def test_page_and_its_files_are_never_served_from_an_old_cache(conn, cfg):
