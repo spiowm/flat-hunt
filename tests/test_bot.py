@@ -204,6 +204,24 @@ def test_hidden_flat_leaves_the_list_and_never_returns(env, conn, cfg):
     asyncio.run(talk())
 
 
+def test_a_hidden_flat_does_not_come_back_as_its_own_copy(env, conn):
+    """A pass ended while the list was open, and a cheaper listing stands for the flat now."""
+    ready(conn)
+    flats(conn, 2)
+
+    async def talk():
+        user = person(env)
+        await user.send(screens.FIND)
+        first = handlers._lists[(1001, "f")][0]
+        put(conn, id="olx:cheaper", price=9000, street="Зелена, 1", url="https://x/c", misses=0, is_business=0)
+        conn.execute("UPDATE ads SET dup_of = 'olx:cheaper' WHERE id = ?", (first,))
+        conn.commit()
+        await user.click(Act(do="hide", ad=first, what="f", pos=0).pack())
+
+    asyncio.run(talk())
+    assert "Зелена, 2" in last_text(env)
+
+
 def test_paging_edits_one_message(env, conn):
     ready(conn)
     flats(conn, 3, photo_url="https://x/1.jpg", photos=3)

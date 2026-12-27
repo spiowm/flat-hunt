@@ -575,9 +575,9 @@ async def act(query, callback_data, conn, cfg, user, prefs):
             await delivery.verify(ad["id"], cfg, prefs)
         ids = _lists.get((chat_id, data.what))
         if ids and data.pos >= 0:
-            # Inside a list the next listing takes the place of the hidden one
-            if ad["id"] in ids:
-                ids.remove(ad["id"])
+            # Inside a list the next listing takes the place of the hidden one. The list may
+            # know the flat by the listing that stood for it when the list was made
+            ids[:] = [i for i in ids if i not in (ad["id"], data.ad)]
             with _first_tap(query) as first:
                 if first:
                     await _page(query.message, data.what, data.pos, conn, cfg, user, prefs)
