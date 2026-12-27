@@ -54,7 +54,9 @@ def photo_rooms(card):
             seen.append(word)
     return seen
 
-_rates = {"uah": 1.0}
+# Rough values of December 2026 until the bank answers. They have to be close: with
+# 42 for a dollar a restart without the bank looks like a price drop everywhere
+_rates = {"uah": 1.0, "usd": 45.0, "eur": 52.0}
 _rates_until = 0.0
 
 
@@ -65,22 +67,26 @@ def _session():
 def rates():
     """NBU exchange rates. Prices on LUN can be in dollars and euros."""
     global _rates_until
-    if len(_rates) > 1 and time.monotonic() < _rates_until:
+    if time.monotonic() < _rates_until:
         return _rates
     # The process runs for weeks, and the rate of the first day would slowly
     # part the prices of LUN from those of the other sites
     _rates_until = time.monotonic() + 12 * 3600
+
+    def once():
+        r = http.get(NBU_RATES, impersonate="chrome", timeout=20)
+        r.raise_for_status()
+        return r.json()
+
     try:
-        data = http.get(NBU_RATES, impersonate="chrome", timeout=20).json()
-        for row in data:
+        for row in net.with_retry(once):
             code = str(row.get("cc", "")).lower()
             if code in ("usd", "eur"):
                 _rates[code] = float(row["rate"])
-    except Exception:
-        # Without a rate, the last one or a rough estimate is better than losing the listing
+    except Exception as exc:
+        # The last rate or a rough one is better than losing the listing
+        log.warning("no exchange rates, asking again in ten minutes: %s", exc)
         _rates_until = time.monotonic() + 600
-        _rates.setdefault("usd", 42.0)
-        _rates.setdefault("eur", 46.0)
     return _rates
 
 
@@ -172,8 +178,8 @@ def _price_uah(card):
     value = card.get("price")
     if not value:
         return None
-    cur = (card.get("currency") or "uah").lower()
-    return round(float(value) * rates().get(cur, 1.0))
+    rate = rates().get((card.get("currency") or "uah").lower())
+    return round(float(value) * rate) if rate else None
 
 
 def _commission(card):

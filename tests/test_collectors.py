@@ -32,6 +32,9 @@ class Answer:
     def raise_for_status(self):
         pass
 
+    def json(self):
+        return self.text
+
 
 def serve(monkeypatch, source, *pages):
     site = Site(*pages)
@@ -94,6 +97,21 @@ def test_lun_page_without_the_list_is_an_error(cfg, monkeypatch):
     serve(monkeypatch, lun, "<html><title>Just a moment...</title></html>")
     with pytest.raises(RuntimeError):
         lun.collect(1, cfg)
+
+
+def test_lun_rates_survive_a_silent_bank(monkeypatch):
+    """A rate of 42 instead of 44.82 makes every flat priced in dollars 6% cheaper."""
+    answers = [OSError("timeout"), [{"cc": "USD", "rate": 44.82}, {"cc": "EUR", "rate": 52.2927}], OSError("timeout")]
+    card, clock, prices = {"price": 600, "currency": "usd"}, [0.0], []
+    monkeypatch.setattr(lun, "_rates", {"uah": 1.0, "usd": 45.0, "eur": 52.0})
+    monkeypatch.setattr(lun, "_rates_until", 0.0)
+    monkeypatch.setattr(lun.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(lun.http, "get", Site(*answers).get)
+    for hours in (1, 2, 20):
+        clock[0] = hours * 3600.0
+        prices.append(lun._price_uah(card))
+    assert prices == [27000, 26892, 26892]
+    assert lun._price_uah(card | {"currency": "pln"}) is None, "zlotys are not hryvnias"
 
 
 # --------------------------------------------------------------------------
