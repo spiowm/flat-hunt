@@ -210,6 +210,27 @@ def test_hidden_flat_leaves_the_list_and_never_returns(env, conn, cfg):
     asyncio.run(talk())
 
 
+def test_a_saved_flat_that_is_gone_says_so(env, conn):
+    """On a pause no message tells about it, and the card looked like a flat to call about."""
+    ready(conn)
+    flats(conn, 2)
+    for ad_id in ("olx:0", "olx:1"):
+        store.react(conn, 1001, ad_id, "like")
+    conn.execute("UPDATE ads SET misses = ? WHERE id = 'olx:0'", (store.MISS_LIMIT,))
+    conn.commit()
+
+    async def talk():
+        user, said = person(env), {}
+        await user.send(screens.SAVED)
+        said[handlers._lists[(1001, "s")][0]] = last_text(env)
+        await user.click(Nav(what="s", pos=1).pack())
+        said[handlers._lists[(1001, "s")][1]] = last_text(env)
+        return said
+
+    said = asyncio.run(talk())
+    assert "Оголошення зняли" in said["olx:0"] and "Оголошення зняли" not in said["olx:1"]
+
+
 def test_the_filters_promise_as_many_flats_as_the_list_shows(env, conn):
     ready(conn)
     flats(conn, 3)

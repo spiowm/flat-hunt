@@ -527,7 +527,9 @@ async def _page(message, what, pos, conn, cfg, user, prefs, new=False):
 
     ad = delivery.dress(conn, cfg, store.current(conn, ad_id), prefs)
     liked = store.reactions(conn, chat_id).get(ad["id"]) == "like"
-    options = {"liked": liked, "what": what, "pos": pos, "total": len(ids)}
+    # The rest of the lists hold only live listings, and a saved one stays when it is taken down
+    note = "Оголошення зняли" if (ad["misses"] or 0) >= store.MISS_LIMIT else None
+    options = {"liked": liked, "note": note, "what": what, "pos": pos, "total": len(ids)}
     prices = delivery.market_now(conn)
     if new:
         await delivery.send_card(message.bot, chat_id, ad, prefs, prices, **options)

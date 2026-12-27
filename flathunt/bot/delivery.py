@@ -97,9 +97,9 @@ async def send_card(bot, chat_id, ad, prefs, prices, *, liked=False, note=None, 
     return await bot.send_message(chat_id, text, reply_markup=keyboard)
 
 
-async def edit_card(message, ad, prefs, prices, *, liked=False, what="-", pos=-1, total=0):
+async def edit_card(message, ad, prefs, prices, *, liked=False, note=None, what="-", pos=-1, total=0):
     """Replace the listing inside an existing message."""
-    text = cards.card(ad, prefs, prices)
+    text = cards.card(ad, prefs, prices, note)
     keyboard = screens.ad_buttons(ad, prefs, liked, what, pos, total)
     if message.photo and ad.get("photo_url"):
         try:
@@ -111,7 +111,7 @@ async def edit_card(message, ad, prefs, prices, *, liked=False, what="-", pos=-1
             log.info("photo of %s refused: %s", ad["id"], exc.message)
     # A message cannot turn from a photo into a text or back, so it is replaced
     sent = await send_card(message.bot, message.chat.id, ad, prefs, prices,
-                           liked=liked, what=what, pos=pos, total=total)
+                           liked=liked, note=note, what=what, pos=pos, total=total)
     try:
         await message.delete()
     except TelegramBadRequest:
