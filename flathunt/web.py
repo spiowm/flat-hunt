@@ -118,6 +118,18 @@ def _brief(ad, prefs, prices, reacted, viewed):
     }
 
 
+def _posted(ad):
+    """The time a listing was posted. Every site writes it in its own way, and sorted
+    as text a listing of DIM.RIA stood below all the others of the same day."""
+    for raw in (ad["created_time"], ad["first_seen"]):
+        try:
+            at = datetime.fromisoformat(raw or "")
+        except ValueError:
+            continue
+        return at if at.tzinfo else at.replace(tzinfo=UTC)
+    return datetime.min.replace(tzinfo=UTC)
+
+
 def _shown(request, prefs):
     """What the list shows: everything that fits except what the person has hidden."""
     conn = request.app[CONN]
@@ -178,7 +190,7 @@ async def ads(request):
     if request.query.get("sort") == "cheap":
         found.sort(key=lambda ad: ad["price"])
     elif request.query.get("sort") == "fresh":
-        found.sort(key=lambda ad: ad["created_time"] or ad["first_seen"] or "", reverse=True)
+        found.sort(key=_posted, reverse=True)
     # The map needs every point at once, the list is loaded as it is scrolled
     part = found if request.query.get("all") else found[offset:offset + PER_REQUEST]
     return web.json_response({"total": len(found),

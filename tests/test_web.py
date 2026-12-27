@@ -91,6 +91,15 @@ def test_list_views_reactions_and_the_hidden_tab(ask, conn):
     assert [ad["id"] for ad in liked[1]["items"]] == ["olx:2"]
 
 
+def test_fresh_ones_come_in_the_order_of_time_whatever_the_format(ask, conn):
+    for i, posted in enumerate(("2026-12-27T09:00:00+02:00", "2026-12-27 16:00:00", "2026-12-27T12:00:00",
+                                "2026-12-26T23:30:00+00:00", "0000-00-00 00:00:00")):
+        put(conn, id=f"olx:{i}", ext_id=str(i), url=f"https://x/{i}", created_time=posted)
+    conn.execute("UPDATE ads SET first_seen = '2026-12-20T00:00:00+00:00'")
+    _, fresh = ask(("POST", "/api/prefs", FILTERS), ("GET", "/api/ads?sort=fresh"))
+    assert [ad["id"] for ad in fresh[1]["items"]] == ["olx:1", "olx:2", "olx:0", "olx:3", "olx:4"]
+
+
 def test_button_promises_as_many_flats_as_the_list_shows(ask, conn):
     for i, street in enumerate(("Зелена", "Наукова", "Стрийська")):
         put(conn, id=f"olx:{i}", ext_id=str(i), url=f"https://x/{i}", street=street, photo_url=None)
