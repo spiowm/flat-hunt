@@ -189,6 +189,7 @@ def collect(rooms, cfg, conn=None, deep=False):
                 raise
             log.warning("dimria stopped at page %d, rooms=%s: %s", page, rooms, exc)
             return Found(list(ads.values()))
+        time.sleep(cfg["collector"]["delay"])      # after the last page too: the next list is the same site
         # A page in trouble says that there are no listings at all
         total, before = max(total, count), len(ads)
         for item in items:
@@ -198,4 +199,3 @@ def collect(rooms, cfg, conn=None, deep=False):
         if not deep or len(ads) == before or page * PER_PAGE >= total:
             return Found(list(ads.values()), complete=deep and len(ads) >= total * 0.95 > 0)
         page += 1
-        time.sleep(cfg["collector"]["delay"])

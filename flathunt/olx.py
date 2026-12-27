@@ -167,6 +167,7 @@ def _read(ads, rooms, deep, delay, low=None, high=None):
     here, offset, total = {}, 0, 0
     while True:
         page = fetch(rooms, offset, low, high)
+        time.sleep(delay)          # after the last page too: the next list is the same site
         batch, meta = page["data"], page.get("metadata") or {}
         for raw in batch:
             city = ((raw.get("location") or {}).get("city") or {}).get("id")
@@ -178,9 +179,7 @@ def _read(ads, rooms, deep, delay, low=None, high=None):
             prices = sorted(ad["price"] for ad in here.values() if ad["price"])
             middle = prices[len(prices) // 2] if prices else None
             if middle not in (None, low, high):
-                time.sleep(delay)
                 cheaper = _read(ads, rooms, deep, delay, low, middle)
-                time.sleep(delay)
                 dearer = _read(ads, rooms, deep, delay, middle, high)
                 return cheaper and dearer and len(ads) >= total * 0.95
         # A paid listing may take the place of an ordinary one. Such a page holds 49
@@ -189,7 +188,6 @@ def _read(ads, rooms, deep, delay, low=None, high=None):
         if not deep or not batch or offset >= total or offset > DEEPEST:
             # Several listings may move between pages while they are being read
             return deep and offset >= total and len(here) >= total * 0.95 > 0
-        time.sleep(delay)
 
 
 def collect(rooms, cfg, conn=None, deep=False):

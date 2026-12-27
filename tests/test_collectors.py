@@ -224,6 +224,23 @@ def test_a_failed_page_does_not_cost_the_ones_before_it(cfg, monkeypatch):
     assert [(len(found.ads), found.complete) for found in lists] == [(50, False), (24, False), (20, False)]
 
 
+def test_every_request_is_followed_by_a_pause(cfg, monkeypatch):
+    """A fresh pass asked OLX for five lists within a second and a half."""
+    waits = []
+    monkeypatch.setattr(olx.time, "sleep", waits.append)
+    cfg["collector"]["delay"] = 2.5
+    for deep, pages in ((False, 1), (True, 2)):
+        olx_answers(monkeypatch, *[{"data": [olx_ad(i + n * 50) for i in range(50)],
+                                    "metadata": {"visible_total_count": 100}} for n in range(2)])
+        olx.collect(1, cfg, deep=deep)
+        serve(monkeypatch, lun, lun_page([lun_card(1)], 2), lun_page([lun_card(2)], 2))
+        lun.collect(1, cfg, deep=deep)
+        serve(monkeypatch, dimria, ria_page(range(20), 40), ria_page(range(20, 40), 40))
+        dimria.collect(1, cfg, deep=deep)
+        assert waits == [2.5] * 3 * pages
+        waits.clear()
+
+
 def test_a_refused_list_is_an_error(cfg, monkeypatch):
     refused = RuntimeError("HTTP Error 403")
     olx_answers(monkeypatch, refused)
