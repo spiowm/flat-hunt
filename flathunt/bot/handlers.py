@@ -10,7 +10,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import KICKED, MEMBER, ChatMemberUpdatedFilter, Command, CommandStart
 from aiogram.types import CallbackQuery, InputMediaPhoto, Message
 
-from .. import geo, store
+from .. import geo, lun, store
 from ..prefs import DAILY, INSTANT, QUALITY, Prefs
 from . import cards, delivery, screens
 from .screens import EDITING, ONBOARDING, Act, Go, Nav, Pick
@@ -239,8 +239,14 @@ def _set_place(prefs, name, lat, lon):
 NUMBER = re.compile(r"(\d[\d\s.,]*)\s*(к|k|тис|т)?", re.IGNORECASE)
 
 
-def parse_budget(text):
-    """"17500", "17 500 грн", "17,5к", "10-17 тис" -> (min or None, max), or None."""
+DOLLARS = re.compile(r"\$|дол|usd|у\.?\s?о|бакс", re.IGNORECASE)
+
+
+def parse_budget(text, dollar=1):
+    """"17500", "17 500 грн", "17,5к", "10-17 тис" -> (min or None, max), or None.
+
+    `dollar` is the rate when the sum is in dollars, as most rents here are.
+    """
     found = []
     for raw, unit in NUMBER.findall(text.replace("\u00a0", " ")):
         digits = raw.strip(" .,").replace(" ", "")
@@ -250,11 +256,16 @@ def parse_budget(text):
             value = float(digits)
         except ValueError:
             return None
+        if value > 1_000_000:
+            return None
         found.append((value, bool(unit)))
     if not found or len(found) > 2:
         return None
     # Nobody rents for "17 hryvnias": small numbers are thousands
-    values = sorted(round(v * 1000) if unit or v < 1000 else round(v) for v, unit in found)
+    if dollar != 1:
+        values = sorted(round(v * dollar / 100) * 100 for v, _ in found)
+    else:
+        values = sorted(round(v * 1000) if unit or v < 1000 else round(v) for v, unit in found)
     if not 1000 <= values[-1] <= 500_000:
         return None
     return (values[0] if len(values) == 2 else None), values[-1]
@@ -320,7 +331,8 @@ async def admin(message, conn, cfg):
 async def typed(message, conn, cfg, user, prefs):
     step, _, flow = (user["awaiting"] or "").partition(":")
     if step == "budget":
-        parsed = parse_budget(message.text)
+        dollar = (await asyncio.to_thread(lun.rates))["usd"] if DOLLARS.search(message.text) else 1
+        parsed = parse_budget(message.text, dollar)
         if not parsed:
             return await message.answer("Не можу розібрати суму. Напиши, наприклад, <code>17500</code> "
                                         "або <code>10000-17500</code>.")

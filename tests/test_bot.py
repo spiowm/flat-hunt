@@ -2,10 +2,28 @@
 import asyncio
 
 import pytest
-from aiogram.methods import EditMessageMedia, SendMessage, SendPhoto
+from aiogram.exceptions import TelegramNetworkError
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    EditMessageMedia,
+    EditMessageReplyMarkup,
+    SendMessage,
+    SendPhoto,
+)
 from aiogram.test import Blueprint, BotTestEnvironment
+from aiogram.types import (
+    CallbackQuery,
+    Chat,
+    ChatMemberBanned,
+    ChatMemberMember,
+    ChatMemberUpdated,
+    InaccessibleMessage,
+    Location,
+    Update,
+    User,
+)
 
-from flathunt import store
+from flathunt import geo, store
 from flathunt.bot import app, delivery, handlers, screens
 from flathunt.bot.screens import EDITING, ONBOARDING, Act, Go, Nav, Pick
 from flathunt.prefs import DAILY, FRIENDS, Prefs
@@ -268,10 +286,24 @@ def test_admin_report_is_only_for_the_admin(env, conn, cfg):
 @pytest.mark.parametrize("text,expected", [
     ("17500", (None, 17500)), ("17 500 грн", (None, 17500)), ("17,5к", (None, 17500)),
     ("17.500", (None, 17500)), ("10000-17500", (10000, 17500)), ("10-17 тис", (10000, 17000)),
-    ("до 15", (None, 15000)), ("дорого", None), ("5", (None, 5000)), ("1 2 3 4", None),
+    ("до 15", (None, 15000)), ("дорого", None), ("5", (None, 5000)), ("1 2 3 4", None), ("9" * 400, None),
 ])
 def test_budget_as_people_type_it(text, expected):
     if text == "1 2 3 4":
         assert handlers.parse_budget("1, 2, 3") is None
         return
     assert handlers.parse_budget(text) == expected
+
+
+def test_a_budget_in_dollars_becomes_hryvnias(env, conn):
+    """"500$" used to be read as five hundred thousand hryvnias."""
+    ready(conn)
+
+    async def talk():
+        user = person(env)
+        await user.send("/settings")
+        await user.click(Go(to="budget").pack())
+        await user.send("400-500$")
+
+    asyncio.run(talk())
+    assert (saved_prefs(conn).price_min, saved_prefs(conn).price_max) == (18000, 22500)
