@@ -1040,7 +1040,7 @@ function report(ad) {
 function drawAd(ad, full) {
   dropPointMap();
   const goneNote = full && ad.gone && h('div', { class: 'notice' }, icon('i-alert'), h('p', {}, 'Оголошення зняли. Найімовірніше, житло вже здали.'));
-  const riskNote = ad.risk && !goneNote && h('div', { class: 'notice' }, icon('i-alert'), h('div', {}, h('p', {}, `${ad.risk_title}: ${ad.risk}.`), h('p', { class: 'muted small' }, 'Не переказуй гроші до огляду.')));
+  const riskNote = ad.risk && !goneNote && h('div', { class: 'notice' }, icon('i-alert'), h('div', {}, h('p', {}, `${ad.risk_title}: ${ad.risk.replace(/\.$/, '')}.`), h('p', { class: 'muted small' }, 'Не переказуй гроші до огляду.')));
   const box = $('#ad .scroll');
   const top = box && $('#ad').dataset.id === ad.id ? box.scrollTop : 0;
   $('#ad').dataset.id = ad.id;
