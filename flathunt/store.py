@@ -548,7 +548,7 @@ def refresh_market_signals(conn):
     for row in conn.execute("SELECT id, first_seen, created_time FROM ads").fetchall():
         drop, days = market_signals(conn, row["id"], row["created_time"] or row["first_seen"])
         conn.execute(
-            "UPDATE ads SET price_drop = coalesce(?, price_drop), days_listed = ? WHERE id = ?",
+            "UPDATE ads SET price_drop = ?, days_listed = ? WHERE id = ?",
             (drop, days, row["id"]),
         )
         updated += 1
