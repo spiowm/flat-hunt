@@ -78,3 +78,18 @@ def test_the_rate_leaves_no_trail_in_the_price_history(conn):
 def test_small_steps_down_add_up_to_a_discount(conn):
     put(conn, id="olx:1")
     assert history(conn, 10000, 9850, 9700) == ([10000, 9700], 300)
+
+
+def test_listings_gone_for_months_are_forgotten_unless_somebody_cares(conn):
+    for name, misses, seen in (("old", 2, "2020"), ("saved", 2, "2020"), ("hidden", store.DEAD, "2020"),
+                               ("recent", 2, store.now()), ("live", 0, "2020")):
+        put(conn, id=name, misses=misses)
+        store.record_price(conn, name, 10000)
+        store.mark_sent(conn, 1, [name])
+        conn.execute("UPDATE ads SET last_seen = ? WHERE id = ?", (seen, name))
+    store.react(conn, 1, "saved", "gone")
+    store.react(conn, 1, "hidden", "hide")
+    store.forget_gone(conn)
+    left = {"saved", "hidden", "recent", "live"}
+    for table, column in (("ads", "id"), ("price_history", "ad_id"), ("deliveries", "ad_id")):
+        assert {r[0] for r in conn.execute(f"SELECT {column} FROM {table}")} == left

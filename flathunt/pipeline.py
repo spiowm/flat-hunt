@@ -231,6 +231,7 @@ def run(conn, cfg, only=None):
     judge(conn, cfg)
     if enrich(conn, cfg):
         judge(conn, cfg)
+    store.forget_gone(conn)
     store.prune_events(conn)
     budget.prune(conn)
     log.info("pass finished in %.0f s", time.monotonic() - started)

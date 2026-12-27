@@ -320,6 +320,20 @@ def forget_unseen(conn, collector, days):
     conn.commit()
 
 
+def forget_gone(conn, keep_days=90):
+    """Delete what was taken down long ago, unless somebody has saved or hidden it.
+
+    Two hundred listings a day are a quarter of a gigabyte a year, and every
+    pass looks through all of them.
+    """
+    cutoff = (datetime.now(UTC) - timedelta(days=keep_days)).isoformat(timespec="seconds")
+    conn.execute("""DELETE FROM ads WHERE ifnull(misses, 0) >= ? AND last_seen < ?
+                    AND id NOT IN (SELECT ad_id FROM reactions)""", (MISS_LIMIT, cutoff))
+    for table in ("price_history", "deliveries"):
+        conn.execute(f"DELETE FROM {table} WHERE ad_id NOT IN (SELECT id FROM ads)")
+    conn.commit()
+
+
 def mark_gone(conn, ad_id):
     """Take a listing out of the lists at once, without waiting for two misses."""
     conn.execute("UPDATE ads SET misses = ? WHERE id = ?", (DEAD, ad_id))
