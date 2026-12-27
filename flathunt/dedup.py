@@ -42,13 +42,12 @@ def _is_room(row):
     return row["rooms"] == 0           # prefs.ROOM
 
 
-def _fingerprint(row):
-    """Property key, robust to the source and small price differences."""
+def _corner(row):
+    """What two listings of one flat have to share exactly to be compared by numbers."""
     street, _ = store.split_address(row["street"])
     if not street or not row["area"] or not row["price"]:
         return None
-    # 500 UAH step: agencies round differently
-    return _is_room(row), round(row["price"] / 500), round(row["area"]), row["floor"], street
+    return _is_room(row), row["floor"], street
 
 
 def _same_place(a, b):
@@ -58,6 +57,23 @@ def _same_place(a, b):
         return True
     # "Алейхема" and "Алейхема-Шолома", "Крип'якевича" with another apostrophe
     return street_a[:5] == street_b[:5] and (not house_a or not house_b or house_a == house_b)
+
+
+def _same_numbers(a, b):
+    """The same price and area, up to a dollar rate and a rounded metre.
+
+    Rounding both to a step and comparing the results lost every flat that fell on
+    two sides of a step: 80677 on LUN and 80944 on OLX, 70.4 m² and 70.5.
+    """
+    if not _same_place(a["street"], b["street"]) or not _close(a["price"], b["price"], 0.02):
+        return False
+    gap = abs(a["area"] - b["area"])
+    if gap <= 0.5:
+        return True
+    # A metre of difference is also how two studios of one new building differ
+    houses = {store.split_address(r["street"])[1] for r in (a, b)}
+    return (gap <= 1 and not (a["user_id"] and a["user_id"] == b["user_id"])
+            and (a["total_floors"] == b["total_floors"] or (len(houses) == 1 and None not in houses)))
 
 
 def _close(a, b, share):
@@ -136,24 +152,24 @@ def sweep(conn):
     _share_verdicts(conn)
     recent = (datetime.now(UTC) - REMEMBER).isoformat(timespec="seconds")
     rows = conn.execute(
-        """SELECT id, url, source, price, area, floor, rooms, street, first_seen, is_business, commission,
-                  photo_hash, risk_flags, risk_level, user_created, misses
+        """SELECT id, url, source, price, area, floor, total_floors, rooms, street, first_seen, is_business,
+                  commission, photo_hash, risk_flags, risk_level, user_id, user_created, misses
            FROM ads WHERE unfit IS NULL AND (ifnull(misses, 0) < ? OR last_seen > ?)""",
         (store.MISS_LIMIT, recent)).fetchall()
     suspicious = {r["id"] for r in rows if r["risk_level"] in ("medium", "high")}
     groups = _Groups()
 
-    by_url, by_numbers = {}, {}
+    by_url, by_corner = {}, {}
     for row in rows:
-        url, numbers = store.norm_url(row["url"]), _fingerprint(row)
+        url, corner = store.norm_url(row["url"]), _corner(row)
         if url:
             groups.join(row["id"], by_url.setdefault((_is_room(row), url), row["id"]))
-        if numbers:
-            twins = by_numbers.setdefault(numbers, [])
-            for twin in twins:
-                if _same_place(row["street"], twin["street"]):
-                    groups.join(row["id"], twin["id"])
-            twins.append(row)
+        if corner:
+            neighbours = by_corner.setdefault(corner, [])
+            for other in neighbours:
+                if _same_numbers(row, other):
+                    groups.join(row["id"], other["id"])
+            neighbours.append(row)
 
     stolen = 0
     for cluster in _photo_clusters(rows):

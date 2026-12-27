@@ -122,3 +122,26 @@ def test_a_separate_toilet_does_not_make_separate_rooms(text, expected):
 ])
 def test_rooms_counted_as_separate(rooms, text, expected):
     assert layout.status(base_ad(rooms=rooms, area=80.0, description=text)) == expected
+
+
+def _shown_together(conn, a, b):
+    """How many cards two listings of the third floor on one street make."""
+    for i, ad in enumerate((a, b)):
+        put(conn, **{"id": f"olx:{i}", "url": f"https://x/{i}", "street": "Пекарська", "floor": 3, "total_floors": 6,
+                     "price": 80944, "area": 75.0} | ad)
+    dedup.sweep(conn)
+    return len(store.live_ads(conn))
+
+
+@pytest.mark.parametrize("a, b, cards", [
+    ({}, {"price": 80677, "street": "вул. Пекарська, 65-В"}, 1),      # another dollar rate, 500 UAH step crossed
+    ({"area": 75.4}, {"area": 75.6}, 1),
+    ({"area": 75}, {"area": 76}, 1),
+    ({"area": 75}, {"area": 76, "total_floors": 10}, 2),
+    ({"area": 75, "user_id": "7"}, {"area": 76, "user_id": "7"}, 2),
+    ({}, {"price": 78000}, 2),
+    ({}, {"floor": 4}, 2),
+    ({"street": "Пекарська, 1"}, {"street": "Пекарська, 2"}, 2),
+])
+def test_two_listings_of_one_flat_by_numbers(conn, a, b, cards):
+    assert _shown_together(conn, a, b) == cards
