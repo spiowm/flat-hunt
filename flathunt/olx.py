@@ -35,9 +35,13 @@ HEATING = {"individual_gas": "індивідуальне газове", "individ
 BLACKOUT = {"water_supply": "вода", "heating": "опалення", "internet": "інтернет", "elevator": "ліфт"}
 
 
-def fetch(rooms, offset, limit=PAGE):
+def fetch(rooms, offset, low=None, high=None):
     params = {"category_id": ROOMS_LONG_TERM if rooms == ROOM else FLATS_LONG_TERM, **LVIV,
-              "limit": limit, "offset": offset, "sort_by": "created_at:desc"}
+              "limit": PAGE, "offset": offset, "sort_by": "created_at:desc"}
+    if low is not None:
+        params |= {"filter_float_price:from": low, "currency": "UAH"}
+    if high is not None:
+        params |= {"filter_float_price:to": high, "currency": "UAH"}
     for i, word in enumerate(ROOMS.get(rooms, ())):
         params[f"filter_enum_number_of_rooms_string[{i}]"] = word
 
@@ -150,6 +154,40 @@ def _plain(html):
     return re.sub(r"\s*\n\s*", "\n", text).strip()
 
 
+def _read(rooms, deep, delay, low=None, high=None):
+    """(listings by id, whether the whole list was read)
+
+    A list longer than the site lets anybody page through is read in two halves
+    by price. Its tail would never be seen otherwise, and nothing in it would
+    ever be noticed as removed: there are 950 one-room flats already.
+    """
+    ads, offset, total = {}, 0, 0
+    while True:
+        page = fetch(rooms, offset, low, high)
+        batch = page["data"]
+        for raw in batch:
+            city = ((raw.get("location") or {}).get("city") or {}).get("id")
+            ad = normalize(raw)
+            if city == LVIV["city_id"] and ad["rooms"] == rooms and raw.get("status") == "active":
+                ads[ad["id"]] = ad
+        total = max(total, (page.get("metadata") or {}).get("visible_total_count") or 0)
+        if deep and offset == 0 and total > DEEPEST:
+            prices = sorted(ad["price"] for ad in ads.values() if ad["price"])
+            middle = prices[len(prices) // 2] if prices else None
+            if middle not in (None, low, high):
+                parts = []
+                for band in ((low, middle), (middle, high)):
+                    time.sleep(delay)
+                    parts.append(_read(rooms, deep, delay, *band))
+                ads |= parts[0][0] | parts[1][0]
+                return ads, parts[0][1] and parts[1][1] and len(ads) >= total * 0.95
+        offset += PAGE
+        if not deep or not batch or offset >= total or offset > DEEPEST:
+            # Several listings may move between pages while they are being read
+            return ads, deep and offset >= total and len(ads) >= total * 0.95 > 0
+        time.sleep(delay)
+
+
 def collect(rooms, cfg, conn=None, deep=False):
     """Listings with this many rooms: the newest page, or all of them when `deep`.
 
@@ -157,18 +195,5 @@ def collect(rooms, cfg, conn=None, deep=False):
     exhausted search is padded with unrelated ones, so the filters are checked
     again here.
     """
-    delay, ads, offset = cfg["collector"]["delay"], {}, 0
-    while True:
-        page = fetch(rooms, offset)
-        batch = page.get("data") or []
-        for raw in batch:
-            city = ((raw.get("location") or {}).get("city") or {}).get("id")
-            ad = normalize(raw)
-            if city == LVIV["city_id"] and ad["rooms"] == rooms and raw.get("status") == "active":
-                ads[ad["id"]] = ad
-        total = (page.get("metadata") or {}).get("visible_total_count") or 0
-        offset += PAGE
-        if not deep or not batch or offset >= total or offset > DEEPEST:
-            # Several listings may move between pages while they are being read
-            return Found(list(ads.values()), complete=deep and total > 0 and len(ads) >= total * 0.95)
-        time.sleep(delay)
+    ads, complete = _read(rooms, deep, cfg["collector"]["delay"])
+    return Found(list(ads.values()), complete=complete)

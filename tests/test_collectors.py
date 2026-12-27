@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from flathunt import dimria, lun
+from flathunt import dimria, lun, olx
 
 
 class Site:
@@ -128,3 +128,55 @@ def test_dimria_page_without_the_list_is_an_error(cfg, monkeypatch, page):
     serve(monkeypatch, dimria, page)
     with pytest.raises((RuntimeError, KeyError)):
         dimria.collect(1, cfg)
+
+
+# --------------------------------------------------------------------------
+# OLX
+# --------------------------------------------------------------------------
+
+def olx_ad(ext_id, price=20000):
+    return {"id": ext_id, "url": f"https://www.olx.ua/{ext_id}", "title": "Квартира", "status": "active",
+            "category": {"id": olx.FLATS_LONG_TERM}, "location": {"city": {"id": 176, "name": "Львів"}},
+            "params": [{"key": "price", "value": {"value": price, "currency": "UAH", "converted_value": None}},
+                       {"key": "number_of_rooms_string", "value": {"key": "odnokomnatnye"}}]}
+
+
+class Olx:
+    """The search as it is: fifty listings a page and nothing beyond the offset of a thousand."""
+
+    def __init__(self, prices):
+        self.ads, self.asked = [olx_ad(i, price) for i, price in enumerate(prices)], []
+
+    def fetch(self, rooms, offset, low=None, high=None):
+        self.asked.append((offset, low, high))
+        assert offset <= olx.DEEPEST, "400"
+        found = [ad for ad in self.ads if (low or 0) <= ad["params"][0]["value"]["value"] <= (high or 10**9)]
+        return {"data": found[offset:offset + olx.PAGE], "metadata": {"visible_total_count": len(found)}}
+
+
+@pytest.mark.parametrize("prices", [
+    [10000 + i * 7 % 9000 for i in range(960)],
+    [10000 + i * 7 % 9000 for i in range(1080)],            # just over the limit: thirty used to be cut off
+    [10000 + i * 7 % 9000 for i in range(2500)],
+])
+def test_olx_list_of_any_length_is_read_in_full(cfg, monkeypatch, prices):
+    monkeypatch.setattr(olx, "fetch", Olx(prices).fetch)
+    found = olx.collect(1, cfg, deep=True)
+    assert len(found.ads) == len(prices)
+    assert found.complete
+
+
+def test_olx_list_that_cannot_be_split_is_not_complete(cfg, monkeypatch):
+    site = Olx([15000] * 1080)
+    monkeypatch.setattr(olx, "fetch", site.fetch)
+    found = olx.collect(1, cfg, deep=True)
+    assert len(found.ads) == 1050
+    assert not found.complete, "thirty unread listings are not removed ones"
+    assert len(site.asked) < 70
+
+
+def test_olx_fresh_pass_reads_one_page_of_a_long_list(cfg, monkeypatch):
+    site = Olx(range(5000, 6500))
+    monkeypatch.setattr(olx, "fetch", site.fetch)
+    assert len(olx.collect(1, cfg).ads) == olx.PAGE
+    assert site.asked == [(0, None, None)]
