@@ -1,9 +1,12 @@
 """Answers of the sites: trimmed copies of the real ones of 27 December 2026."""
 import json
+import socket
+import threading
 
 import pytest
+from curl_cffi import requests as http
 
-from flathunt import dimria, lun, olx
+from flathunt import dimria, lun, net, olx
 
 
 class Site:
@@ -229,3 +232,76 @@ def test_a_refused_list_is_an_error(cfg, monkeypatch):
             serve(monkeypatch, source, refused)
         with pytest.raises(RuntimeError):
             source.collect(1, cfg, deep=True)
+
+
+# --------------------------------------------------------------------------
+# The network
+# --------------------------------------------------------------------------
+
+OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+
+
+def answer(status, extra=b""):
+    return b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\nConnection: close\r\n" + extra + b"\r\n"
+
+
+@pytest.fixture()
+def ask(monkeypatch):
+    """Requests to a real local server that gives the prepared answers, one per connection."""
+    waits = []
+    monkeypatch.setattr(net.time, "sleep", waits.append)
+
+    def run(*answers):
+        waits.clear()
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            def serve():
+                for body in answers:
+                    client, _ = server.accept()
+                    with client:
+                        client.recv(65536)
+                        client.sendall(body)
+
+            threading.Thread(target=serve, daemon=True).start()
+
+            def once():
+                r = http.get(f"http://127.0.0.1:{server.getsockname()[1]}/", timeout=5)
+                r.raise_for_status()
+                return r.text
+
+            return net.with_retry(once), list(waits)
+    return run
+
+
+@pytest.mark.parametrize("failure", [
+    b"",                                                            # the connection is closed without a word
+    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf",          # and in the middle of the page
+    answer(b"503 Service Unavailable"),
+    answer(b"520 Web Server Returned an Unknown Error"),            # Cloudflare could not reach the site
+])
+def test_a_passing_failure_is_retried(ask, failure):
+    assert ask(failure, OK) == ("ok", [2])
+
+
+def test_a_site_that_is_down_is_asked_three_times(monkeypatch):
+    waits, asked = [], []
+    monkeypatch.setattr(net.time, "sleep", waits.append)
+
+    def once():
+        asked.append(1)
+        return http.get("http://127.0.0.1:1/", timeout=5)
+
+    with pytest.raises(http.exceptions.ConnectionError):
+        net.with_retry(once)
+    assert (len(asked), waits) == (3, [2, 6])
+
+
+def test_a_refusal_is_not_argued_with(ask):
+    for refusal in (b"403 Forbidden", b"404 Not Found", b"429 Too Many Requests"):
+        with pytest.raises(http.exceptions.HTTPError):
+            ask(answer(refusal), OK)
+
+
+def test_the_site_says_how_long_to_wait(ask):
+    assert ask(answer(b"429 Too Many Requests", b"Retry-After: 20\r\n"), OK) == ("ok", [20])
+    with pytest.raises(http.exceptions.HTTPError):
+        ask(answer(b"503 Service Unavailable", b"Retry-After: 3600\r\n"), OK)

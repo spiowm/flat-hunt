@@ -7,35 +7,43 @@ minutes of blindness is a real loss, and the failure itself is transient.
 """
 import time
 
-# Network failures that pass on their own: reset, timeout, temporary refusal
-TRANSIENT = ("connection reset", "recv failure", "timed out", "timeout",
-             "connection aborted", "temporarily unavailable", "502", "503", "504",
-             "eof occurred", "connection refused")
+from curl_cffi.requests.exceptions import RequestException
 
-DELAYS = (2, 6, 15)
+DELAYS = (2, 6)
+LONGEST = 60           # seconds; a site that asks to wait longer has refused
 
 
 def is_transient(exc):
-    text = str(exc).lower()
-    return any(marker in text for marker in TRANSIENT)
+    """No answer, half of an answer, or the site itself says it is in trouble.
+
+    Told by the code and not by the message: the words differ between versions
+    of curl, and "Could not connect to server" was not on the list.
+    """
+    if not isinstance(exc, RequestException):
+        return False
+    status = exc.response.status_code if exc.response is not None else 0
+    return exc.code != 0 or status >= 500
 
 
-def with_retry(call, attempts=3, on_retry=None):
+def _asked_to_wait(exc):
+    """Seconds from Retry-After, 0 without it."""
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    value = headers.get("Retry-After") or ""
+    return int(value) if value.isdigit() else 0
+
+
+def with_retry(call):
     """Call call(), retrying only on transient failures.
 
-    Permanent errors (404, changed markup) are raised immediately:
+    Permanent errors (403, 404, changed markup) are raised immediately:
     a retry will not fix them, it will only hide the problem.
     """
-    last = None
-    for attempt in range(attempts):
+    for delay in DELAYS:
         try:
             return call()
         except Exception as exc:
-            last = exc
-            if not is_transient(exc) or attempt == attempts - 1:
+            asked = _asked_to_wait(exc)
+            if asked > LONGEST or not (asked or is_transient(exc)):
                 raise
-            delay = DELAYS[min(attempt, len(DELAYS) - 1)]
-            if on_retry:
-                on_retry(attempt + 1, delay, exc)
-            time.sleep(delay)
-    raise last
+            time.sleep(max(delay, asked))
+    return call()
