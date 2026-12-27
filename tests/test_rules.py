@@ -1,7 +1,7 @@
 """Selection rules measured on the live database: what is hidden from everybody, and what is not."""
 from datetime import UTC, datetime, timedelta
 
-from flathunt import risk, store
+from flathunt import dedup, risk, store
 
 from .conftest import put
 
@@ -42,3 +42,17 @@ def test_a_crowd_of_flats_from_a_new_account_is_hidden(conn):
     risk.corpus_flags(conn)
     assert _levels(conn, scheme) == {"high"}
     assert _levels(conn, [*agent, *settled]) == {"medium"}
+
+
+def test_a_copy_of_a_hidden_listing_is_hidden_with_it(conn):
+    link = "https://www.olx.ua/d/uk/obyavlenie/flat-IDabc.html"
+    put(conn, id="olx:1", url=link + "?reason=x")
+    put(conn, id="lun:1", source="olx.ua", url=link)
+    put(conn, id="lun:2", source="olx.ua", url=link, rooms=0)       # a room there is another offer
+    put(conn, id="olx:2", url="https://www.olx.ua/d/uk/obyavlenie/other-IDx.html", area=70)
+    put(conn, id="lun:3", source="olx.ua", url="https://www.olx.ua/d/uk/obyavlenie/new-IDn.html", area=90)
+    put(conn, id="olx:3", url="https://www.olx.ua/d/uk/obyavlenie/new-IDn.html", area=90)
+    conn.execute("UPDATE ads SET unfit = 'listed 400 days, bait' WHERE id = 'olx:1'")
+    conn.execute("UPDATE ads SET unfit = 'not checked yet' WHERE id = 'olx:3'")
+    dedup.sweep(conn)
+    assert {r["id"] for r in store.live_ads(conn)} == {"lun:2", "olx:2", "lun:3"}

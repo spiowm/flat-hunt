@@ -116,8 +116,24 @@ def _in_order(group, suspicious):
         r["user_created"] is None, r["id"].startswith("lun:"), r["first_seen"] or ""))
 
 
+def _share_verdicts(conn):
+    """One link is one listing: what hides it hides its aggregator copy too.
+
+    LUN dates a copy by the day it noticed it, cuts the text and knows nothing of
+    the reports, so thirty listings hidden as bait were still shown through it.
+    """
+    rows = conn.execute("SELECT id, url, rooms, unfit FROM ads WHERE url IS NOT NULL").fetchall()
+    verdicts = {(_is_room(r), store.norm_url(r["url"])): r["unfit"]
+                for r in rows if r["unfit"] and r["unfit"] != "not checked yet"}
+    for row in rows:
+        verdict = verdicts.get((_is_room(row), store.norm_url(row["url"])))
+        if verdict and not row["unfit"]:
+            conn.execute("UPDATE ads SET unfit = ? WHERE id = ?", (verdict, row["id"]))
+
+
 def sweep(conn):
     """Recompute duplicates. Returns (duplicates, stolen photos)."""
+    _share_verdicts(conn)
     recent = (datetime.now(UTC) - REMEMBER).isoformat(timespec="seconds")
     rows = conn.execute(
         """SELECT id, url, source, price, area, floor, rooms, street, first_seen, is_business, commission,
