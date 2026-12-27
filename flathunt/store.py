@@ -459,6 +459,18 @@ def prune_events(conn, keep_days=90):
 # Prices and market signals
 # --------------------------------------------------------------------------
 
+# Most rents are set in dollars and converted at the rate of the day, so a
+# hryvnia price moves by itself. Only a larger step is somebody's decision.
+RATE_NOISE = 0.02
+
+
+def drop_between(before, after):
+    """How much cheaper it became, or None when it did not or the rate explains it."""
+    if not before or not after or before - after <= before * RATE_NOISE:
+        return None
+    return before - after
+
+
 def record_price(conn, ad_id, price):
     """Price snapshot. Returns the previous price if it changed."""
     if price is None:
@@ -500,11 +512,7 @@ def market_signals(conn, ad_id, first_seen):
     rows = conn.execute(
         "SELECT price, ts FROM price_history WHERE ad_id = ? ORDER BY ts", (ad_id,)
     ).fetchall()
-    drop = None
-    if len(rows) > 1 and rows[0]["price"] and rows[-1]["price"]:
-        diff = rows[0]["price"] - rows[-1]["price"]
-        if diff > 0:
-            drop = diff
+    drop = drop_between(rows[0]["price"], rows[-1]["price"]) if len(rows) > 1 else None
     days = None
     if first_seen:
         try:

@@ -190,8 +190,7 @@ async def _favourites_news(bot, conn, user):
         if (ad["misses"] or 0) >= store.MISS_LIMIT:
             store.react(conn, chat_id, ad["id"], "gone")
             await bot.send_message(chat_id, f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}.")
-        elif ad["saved_price"] and ad["price"] and ad["price"] < ad["saved_price"]:
-            drop = ad["saved_price"] - ad["price"]
+        elif drop := store.drop_between(ad["saved_price"], ad["price"]):
             store.react(conn, chat_id, ad["id"], "like")        # remembers the new price
             await bot.send_message(
                 chat_id, f"📉 Збережена квартира подешевшала на {cards.money(drop)}: "
