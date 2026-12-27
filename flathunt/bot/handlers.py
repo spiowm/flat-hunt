@@ -65,8 +65,11 @@ class People(BaseMiddleware):
         else:
             user = admit(self.conn, self.cfg, who)
         if user is None:
+            text = "Поки що всі місця зайняті. Спробуй, будь ласка, пізніше."
             if isinstance(event, Message):
-                await event.answer("Поки що всі місця зайняті. Спробуй, будь ласка, пізніше.")
+                await event.answer(text)
+            elif isinstance(event, CallbackQuery):
+                await _answer(event, text)
             return None
         data |= {"conn": self.conn, "cfg": self.cfg, "user": user, "prefs": Prefs.loads(user["prefs"])}
         return await handler(event, data)

@@ -274,8 +274,17 @@ def test_delete_erases_everything(env, conn):
 def test_no_room_for_strangers_when_the_limit_is_reached(env, conn, cfg):
     cfg["bot"]["max_users"] = 1
     ready(conn, 1001)
-    asyncio.run(person(env, 1002).send("/start"))
-    assert "місця зайняті" in last_text(env)
+
+    async def talk():
+        user = person(env, 1002)
+        await user.send("/start")
+        # A button left from before /delete
+        await env.bot.send_message(1002, "-", reply_markup=screens.markup([[screens._button("-", Go(to="find"))]]))
+        await user.click(Go(to="find").pack())
+
+    asyncio.run(talk())
+    assert "місця зайняті" in env.calls.first(SendMessage).text
+    assert "місця зайняті" in env.calls.last(AnswerCallbackQuery).text
     assert store.get_user(conn, 1002) is None
 
 
