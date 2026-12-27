@@ -4,7 +4,7 @@ import pytest
 
 from flathunt import geo
 
-from .conftest import base_ad
+from .conftest import base_ad, put
 
 
 class Answer:
@@ -164,6 +164,26 @@ def test_a_building_found_later_is_no_longer_a_district(conn, cfg, nominatim):
     ad = base_ad(title="Здам", street="Наукова, 7", street_kind="вулиця", street_conf="район")
     geo.locate(conn, ad, cfg)
     assert (ad["lat"], ad["street_conf"]) == (49.80, "вул+буд")
+
+
+def test_a_building_known_from_another_site_needs_no_request(conn, cfg, nominatim):
+    _, asked = nominatim
+    put(conn, id="lun:1", street="Стрийська, 99-А", street_kind="вулиця", street_conf="вул+буд", lat=49.789, lon=24.021)
+    ad = base_ad(title="вул. Стрийська, 99а")
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["lon"], ad["street_conf"]) == (49.789, 24.021, "вул+буд") and not asked
+
+
+def test_a_street_without_a_number_is_where_its_flats_are(conn, cfg, nominatim):
+    """The map answers "Шевченка" with its far end in Riasne."""
+    _, asked = nominatim
+    flats = [("Тараса Шевченка, 19", "вулиця", 49.846, 24.010), ("Шевченка Тараса, 31А", "вулиця", 49.848, 24.004),
+             ("Шевченка, 60", "вулиця", 49.849, 23.997), ("Тараса Шевченка, 10", "проспект", 49.836, 24.031)]
+    for i, (address, kind, lat, lon) in enumerate(flats):
+        put(conn, id=f"lun:{i}", street=address, street_kind=kind, street_conf="вул+буд", lat=lat, lon=lon)
+    ad = base_ad(title="Квартира, вул. Шевченка")
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["lon"], ad["street_conf"]) == (49.848, 24.004, "вул") and not asked
 
 
 @pytest.mark.parametrize("payload", [{"error": "busy"}, ValueError("not json"), [{"lat": "x", "lon": "y"}], None])

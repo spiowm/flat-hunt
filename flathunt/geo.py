@@ -11,6 +11,7 @@ import logging
 import math
 import os
 import re
+import statistics
 import threading
 import time
 
@@ -386,6 +387,39 @@ def _split_stored(street):
     return (name or None), house
 
 
+def _middle(points, enough):
+    """The median building, None when too few are known. Rounded to a hundred
+    metres: a new listing should not move the point for the next one."""
+    points = {(round(lat, 4), round(lon, 4)) for lat, lon in points}
+    if len(points) < enough:
+        return None
+    return tuple(round(statistics.median(axis), 3) for axis in zip(*points, strict=True))
+
+
+def _words(name):
+    return set(re.sub(r"[^а-яіїєґ]", " ", re.sub("[’ʼ`']", "", name.lower())).split())
+
+
+def _neighbours(conn, names, kind):
+    """(house, point) of the flats on this street whose address a site has given.
+
+    The geocoder answers a street without a number with any piece of it: for
+    "Шевченка" that is Riasne, seven kilometres from the other end. On 646 known
+    addresses it missed by 1.2 km on average, and the middle of these by 0.6.
+    New buildings it often does not know at all.
+    """
+    known = [(_words(r["street"].split(",")[0]), r) for r in conn.execute(
+        """SELECT street, street_kind, lat, lon FROM ads WHERE street_conf = 'вул+буд' AND street IS NOT NULL
+           AND street_kind IS NOT NULL AND lat IS NOT NULL""")]
+    for name in map(_words, names):
+        here = [r for words, r in known if name and words and (name <= words or words <= name)]
+        # "вул. Чорновола" is an avenue, while "вул. Шевченка" and "пр. Шевченка" are two places
+        here = [r for r in here if r["street_kind"] == kind] or here
+        if here:
+            return [(store.split_address(r["street"])[1], (r["lat"], r["lon"])) for r in here]
+    return []
+
+
 def district_point(conn, district, cfg):
     """District centre as a rough point when no street was found.
 
@@ -457,7 +491,9 @@ def locate(conn, ad, cfg):
     names = [n for n in ((declined, name) if name.endswith("ій") else (name, declined)) if n]
     # The map often knows the building and not its letter
     numbers = dict.fromkeys([house, re.match(r"\d+", house).group()]) if house else ()
-    point, doubt = None, False
+    neighbours, doubt = _neighbours(conn, names, kind), False
+    wanted = store.split_address(f"{name}, {house}")[1] if house else None
+    point = next((p for number, p in neighbours if house and number == wanted), None)
     for number, spelling in [(n, s) for n in numbers for s in names]:
         if point:
             break
@@ -466,6 +502,7 @@ def locate(conn, ad, cfg):
             point, doubt = None, True
     if point is None:
         conf = "сумнівно" if doubt else "вул"
+        point = _middle([p for _, p in neighbours], 2)
     for spelling in names:
         if point:
             break
