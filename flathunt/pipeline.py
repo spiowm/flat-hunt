@@ -43,7 +43,11 @@ def save(conn, ads, cfg):
         was = store.record_price(conn, ad["id"], ad.get("price"))
         if was:
             ad["price_prev"] = was
-        fresh += store.upsert(conn, ad)
+        if store.upsert(conn, ad):
+            # A crawl takes minutes, and until the end of it nobody has looked
+            # whether this is a scam, a daily rent or a copy
+            conn.execute("UPDATE ads SET unfit = 'not checked yet' WHERE id = ?", (ad["id"],))
+            fresh += 1
         conn.commit()
     return fresh
 

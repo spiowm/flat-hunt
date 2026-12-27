@@ -47,6 +47,7 @@ def test_a_slow_source_is_asked_rarely_and_never_in_full(passes):
 
 def test_a_source_never_read_in_full_forgets_what_it_has_not_met(conn, passes):
     passes(1, x=Site())
+    conn.execute("UPDATE ads SET unfit = NULL")
     conn.execute("UPDATE ads SET last_seen = '2020-01-01T00:00:00+00:00' WHERE id = 'x:1'")
     store.forget_unseen(conn, "x", 10)
     assert {r["id"] for r in store.live_ads(conn)} == {"x:2", "x:3", "x:4"}
@@ -78,6 +79,15 @@ def test_an_empty_answer_does_not_take_down_a_whole_source(conn, passes, cfg, mo
 def test_a_page_without_the_total_is_not_the_whole_list(cfg, conn, monkeypatch):
     monkeypatch.setattr(olx, "fetch", lambda *args: {"data": []})
     assert not olx.collect(1, cfg, conn, deep=True).complete
+
+
+def test_nobody_sees_a_listing_before_it_is_judged(conn, cfg):
+    pipeline.save(conn, [base_ad(misses=0)], cfg)
+    assert not store.live_ads(conn)
+    pipeline.judge(conn, cfg)
+    assert [r["id"] for r in store.live_ads(conn)] == ["olx:1"]
+    pipeline.save(conn, [base_ad(misses=0, price=9000)], cfg)
+    assert [r["id"] for r in store.live_ads(conn)] == ["olx:1"], "a known one does not blink on every pass"
 
 
 def test_an_outage_of_the_geocoder_is_not_a_missing_address(conn, cfg, monkeypatch):
