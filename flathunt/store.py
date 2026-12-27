@@ -162,24 +162,29 @@ def connect(path=None):
     conn = sqlite3.connect(path or DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
+    _add_columns(conn)
     conn.executescript(SCHEMA)
     conn.executescript(budget.SCHEMA)
-    _add_columns(conn)
     conn.commit()
     return conn
 
 
 def _add_columns(conn):
-    """Bring a table made by an older version up to the schema above."""
-    known = columns(conn)
-    table = SCHEMA.split("CREATE TABLE IF NOT EXISTS ads (")[1].split("\n);")[0]
-    for name, kind in re.findall(r"^    (\w+) +([A-Z]+)", table, re.MULTILINE):
-        if name not in known:
-            conn.execute(f"ALTER TABLE ads ADD COLUMN {name} {kind}")
+    """Bring tables made by an older version up to the schema above.
+
+    This goes before the schema itself: an index over a column that an old table
+    lacks stopped the whole database from opening. The default matters too:
+    without it `llm_tries` stayed NULL, and NULL + 1 never reaches the limit.
+    """
+    for table, body in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.+?)\n\);", SCHEMA, re.DOTALL):
+        known = columns(conn, table)
+        for name, kind in re.findall(r"^    ([a-z]\w*) +([A-Z]+(?: DEFAULT \d+)?)", body, re.MULTILINE):
+            if known and name not in known:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
 
-def columns(conn):
-    return {r["name"] for r in conn.execute("PRAGMA table_info(ads)")}
+def columns(conn, table="ads"):
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
 
 
 def upsert(conn, ad):
