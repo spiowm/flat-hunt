@@ -93,7 +93,8 @@ def _in_order(group, suspicious):
     """The listing to show comes first.
 
     That is the cheapest one over a year with the agency fee, then the owner,
-    then the site itself before an aggregator copy, then the oldest. A copy with
+    then the one whose seller's account is known, then the site itself before an
+    aggregator copy, then the oldest. A copy with
     signs of fraud never stands for the flat while there is a clean one: a low
     price over somebody else's photos is the usual bait.
     """
@@ -106,7 +107,7 @@ def _in_order(group, suspicious):
     cheapest = min((yearly(r) for r in group if not doubtful(r)), default=float("inf"))
     return sorted(group, key=lambda r: (
         not _live(r), doubtful(r), yearly(r) > cheapest * SAME_PRICE, r["is_business"] or 0,
-        r["id"].startswith("lun:"), r["first_seen"] or ""))
+        r["user_created"] is None, r["id"].startswith("lun:"), r["first_seen"] or ""))
 
 
 def sweep(conn):

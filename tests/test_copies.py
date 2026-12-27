@@ -40,6 +40,14 @@ def test_what_wins_besides_the_price(conn, second, shown):
     assert twins(conn, **second) == [shown]
 
 
+def test_an_agency_silent_about_its_fee_is_not_cheaper(conn):
+    """Of the agencies that name the fee 582 take a month's rent and 11 a half."""
+    twins(conn, price=31478)
+    conn.execute("UPDATE ads SET commission = 'повна', user_created = '2015-01-01T00:00:00+00:00' WHERE id = 'olx:2'")
+    dedup.sweep(conn)
+    assert [r["id"] for r in store.live_ads(conn)] == ["olx:2"], "the listing with a known account is preferred"
+
+
 def test_a_suspicious_first_listing_does_not_hide_an_honest_one(conn):
     put(conn, id="olx:1", street="Зелена", floor=2, is_business=0, risk_level="high")
     put(conn, id="olx:2", street="Зелена", floor=2, is_business=1)
