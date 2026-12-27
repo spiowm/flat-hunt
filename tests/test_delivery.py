@@ -1,6 +1,7 @@
 """Nothing due is lost and nothing comes twice, whatever breaks on the way."""
 # ruff: noqa: F811
 import asyncio
+import itertools
 import socket
 import threading
 from datetime import UTC, datetime
@@ -9,9 +10,9 @@ import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
 from aiogram.methods import GetMe, SendMessage, SetMyCommands
 
-from flathunt import geo, store
+from flathunt import geo, match, store
 from flathunt.bot import app, delivery
-from flathunt.prefs import DAILY
+from flathunt.prefs import DAILY, Prefs
 
 from .conftest import put
 from .test_bot import env, flats, ready  # noqa: F401
@@ -279,3 +280,19 @@ def test_a_failed_pass_is_not_the_last_one(env, conn, cfg, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(app.collector(env.bot, conn, cfg))
     assert len(passes) == 3
+
+
+@pytest.mark.parametrize("over", [
+    {}, {"rooms": []}, {"rooms": [0]}, {"rooms": [4]}, {"price_min": 10000}, {"price_max": None},
+    {"price_min": 10000, "price_max": 10000}, {"max_walk": 15}], ids=str)
+def test_the_quick_look_at_the_market_loses_nothing(conn, cfg, over):
+    """Prices and rooms are looked at before the ranking, and must not decide otherwise than it does."""
+    for i, (price, rooms) in enumerate(itertools.product((None, 0, 9999, 10000, 10001, 15000, 15001),
+                                                         (None, 0, 1, 2, 4, 6))):
+        put(conn, id=f"olx:{i}", price=price, rooms=rooms, street=f"Зелена, {i}", url=f"https://x/{i}",
+            misses=0, is_business=0, lat=49.83, lon=24.02 + i / 1000, street_conf="вулиця")
+    conn.commit()
+    prefs = Prefs(**{"rooms": [1, 2], "price_max": 15000, "place_name": "-", "place_lat": 49.83, "place_lon": 24.02,
+                     **over})
+    assert delivery.matches(conn, cfg, prefs) == match.rank(store.live_ads(conn), prefs, cfg)
+    assert delivery.matches(conn, cfg, prefs), "there is something to compare"

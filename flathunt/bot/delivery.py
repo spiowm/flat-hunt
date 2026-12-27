@@ -35,7 +35,12 @@ def market_now(conn):
 
 def matches(conn, cfg, prefs):
     """Everything that fits right now, best first, with routed times where known."""
-    rows = store.live_ads(conn)
+    # `rank` decides, but the price and the rooms leave a fraction of the market, and
+    # only that is worth looking up the walks for: every press of a button waits here
+    low, high, rooms = prefs.price_min or 0, prefs.price_max or float("inf"), prefs.rooms
+    rows = [row for row in store.live_ads(conn)
+            if row["price"] and low <= row["price"] <= high
+            and (not rooms or row["rooms"] is None or min(row["rooms"], 4) in rooms)]
     routes = {}
     if prefs.has_place:
         for row in rows:
