@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime
 
 import pytest
-from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from flathunt import geo, store
@@ -105,3 +105,21 @@ def test_a_silent_router_does_not_hold_back_what_the_list_shows(env, conn, cfg, 
     else:
         assert geo.estimate_walk(49.8355, 24.0500, *place) > 40
     assert rounds(env, conn, cfg, 1) == [sent]
+
+
+def test_a_card_telegram_refuses_does_not_stop_the_rest(env, conn, cfg):
+    ready(conn)
+    flats(conn, 3)
+    env.on(SendMessage).where(lambda m: "Зелена, 1," in m.text).raises(
+        TelegramBadRequest, "Bad Request: BUTTON_URL_INVALID")
+    assert rounds(env, conn, cfg, 2) == [2, 0]
+    assert env.calls.count(SendMessage) == 3, "the refused one is not tried in every round"
+    assert "olx:0" not in store.viewed_ids(conn, 1001)
+
+
+def test_a_chat_that_refuses_everything_is_not_tried_with_every_flat(env, conn, cfg):
+    ready(conn)
+    flats(conn, 30)
+    env.on(SendMessage).raises(TelegramBadRequest, "Bad Request: chat not found")
+    assert rounds(env, conn, cfg, 1) == [0]
+    assert env.calls.count(SendMessage) == delivery.PER_PASS

@@ -192,7 +192,15 @@ async def _notify(bot, conn, cfg, user, prices):
             continue
         if not _unchanged(conn, user):
             return sent
-        await _patiently(partial(send_card, bot, chat_id, ad, prefs, prices))
+        try:
+            await _patiently(partial(send_card, bot, chat_id, ad, prefs, prices))
+        except TelegramBadRequest as exc:
+            # A card that cannot be sent stays in the list. Raised further, it would
+            # come first in every round and stop everything behind it for good
+            log.warning("card %s refused: %s", ad["id"], exc.message)
+            store.mark_sent(conn, chat_id, [ad["id"]], "backlog")
+            limit -= 1
+            continue
         store.mark_sent(conn, chat_id, [ad["id"]], "push")
         store.log_event(conn, chat_id, "push", ad["id"], score=ad["score"])
         sent += 1
