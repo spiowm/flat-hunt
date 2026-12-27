@@ -329,9 +329,9 @@ def _set_place(prefs, name, lat, lon):
 # Typed answers
 # --------------------------------------------------------------------------
 
-NUMBER = re.compile(r"(\d[\d\s.,]*)\s*(к|k|тис|т)?", re.IGNORECASE)
-
-
+# A space inside a number stands before three digits: "15 000", but "10 15" are two
+NUMBER = re.compile(r"(\d+(?:\s\d{3}(?!\d)|[.,]\d+)*)\s*(к|k|тис|т)?", re.IGNORECASE)
+AT_LEAST = re.compile(r"\b(від|понад)\b", re.IGNORECASE)
 DOLLARS = re.compile(r"\$|дол|usd|у\.?\s?о|бакс", re.IGNORECASE)
 
 
@@ -339,10 +339,13 @@ def parse_budget(text, dollar=1):
     """"17500", "17 500 грн", "17,5к", "10-17 тис" -> (min or None, max), or None.
 
     `dollar` is the rate when the sum is in dollars, as most rents here are.
+    A guess is worse than a question: the filters are saved without asking again.
     """
+    if "://" in text:
+        return None
     found = []
-    for raw, unit in NUMBER.findall(text.replace("\u00a0", " ")):
-        digits = raw.strip(" .,").replace(" ", "")
+    for raw, unit in NUMBER.findall(text):
+        digits = re.sub(r"\s", "", raw)
         # "17.500" is seventeen thousand, "17.5" is seventeen and a half
         digits = re.sub(r"[.,](?=\d{3}(\D|$))", "", digits).replace(",", ".")
         try:
@@ -352,9 +355,12 @@ def parse_budget(text, dollar=1):
         if value > 1_000_000:
             return None
         found.append((value, bool(unit)))
-    if not found or len(found) > 2:
+    if not found or len(found) > 2 or (len(found) == 1 and AT_LEAST.search(text)):
         return None
-    # Nobody rents for "17 hryvnias": small numbers are thousands
+    # Nobody rents for "17 hryvnias": small numbers are thousands. But "400" is what
+    # people say about dollars, and it was read as four hundred thousand hryvnias
+    if dollar == 1 and any(100 <= v < 1000 and not unit for v, unit in found):
+        return None
     if dollar != 1:
         values = sorted(round(v * dollar / 100) * 100 for v, _ in found)
     else:
@@ -446,8 +452,8 @@ async def typed(message, conn, cfg, user, prefs):
     prefs = Prefs.loads(user["prefs"])
     if step == "budget":
         if not found:
-            return await message.answer("Не можу розібрати суму. Напиши, наприклад, <code>17500</code> "
-                                        "або <code>10000-17500</code>.")
+            return await message.answer("Не можу розібрати суму. Напиши, скільки щонайбільше на місяць, наприклад "
+                                        "<code>17500</code>, <code>10000-17500</code> або <code>400$</code>.")
         prefs.price_min, prefs.price_max = found
         store.log_event(conn, user["chat_id"], "budget_typed", price_max=prefs.price_max)
         return await _next_after(message, "place" if flow == ONBOARDING else "budget",

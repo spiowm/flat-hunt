@@ -213,7 +213,7 @@ def budget(prefs, flow, count=None, table=None):
     buttons = [_button(_on(prefs.price_max == v and not prefs.price_min, f"до {money(v)}"),
                        Pick(step="budget", value=str(v), flow=flow)) for v in budget_presets(prefs, table)]
     hint = ("За всю квартиру або кімнату на місяць. Обери або напиши своє, наприклад "
-            "<code>17500</code> чи <code>10000-17500</code>.")
+            "<code>17500</code>, <code>10000-17500</code> чи <code>400$</code>.")
     rate = going_rate(prefs, table or {})
     if rate:
         hint += f"\nСередина ринку зараз: {rate}."

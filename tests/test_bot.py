@@ -334,12 +334,15 @@ def test_admin_report_is_only_for_the_admin(env, conn, cfg):
 @pytest.mark.parametrize("text,expected", [
     ("17500", (None, 17500)), ("17 500 грн", (None, 17500)), ("17,5к", (None, 17500)),
     ("17.500", (None, 17500)), ("10000-17500", (10000, 17500)), ("10-17 тис", (10000, 17000)),
-    ("до 15", (None, 15000)), ("дорого", None), ("5", (None, 5000)), ("1 2 3 4", None), ("9" * 400, None),
+    ("до 15", (None, 15000)), ("дорого", None), ("5", (None, 5000)), ("1, 2, 3", None), ("9" * 400, None),
+    ("15 000 - 20 000", (15000, 20000)), ("10 15", (10000, 15000)), ("10000, 15000", (10000, 15000)),
+    ("15\u202f000", (None, 15000)), ("17.500,00", (None, 17500)), ("від 10 до 15 тис", (10000, 15000)),
+    ("-5000", (None, 5000)), ("0", None), ("💰", None),
+    # Read as the opposite, or as half a million, and saved without a word
+    ("від 10000", None), ("400", None), ("400-500", None), ("€400", None), ("100к", (None, 100000)),
+    ("https://www.olx.ua/d/uk/obyavlenie/kvartira-ID12345.html", None),
 ])
 def test_budget_as_people_type_it(text, expected):
-    if text == "1 2 3 4":
-        assert handlers.parse_budget("1, 2, 3") is None
-        return
     assert handlers.parse_budget(text) == expected
 
 
