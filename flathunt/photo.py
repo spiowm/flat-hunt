@@ -23,8 +23,7 @@ HASH_SIZE = 8
 
 def dhash(image):
     """64-bit difference hash as a hex string."""
-    small = image.convert("L").resize((HASH_SIZE + 1, HASH_SIZE))
-    pixels = list(small.getdata())
+    pixels = image.convert("L").resize((HASH_SIZE + 1, HASH_SIZE)).tobytes()
     bits = 0
     index = 0
     for row in range(HASH_SIZE):
