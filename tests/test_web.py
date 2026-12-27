@@ -161,6 +161,14 @@ def test_site_is_not_asked_twice_in_a_row_nor_too_often(ask, conn, monkeypatch):
     assert len(asked) == web.CHECKS_PER_MINUTE
 
 
+def test_listing_taken_down_stays_so_on_its_page(ask, conn):
+    put(conn, id="olx:1")
+    ask(("POST", "/api/prefs", FILTERS), ("POST", "/api/ads/olx:1/react", {"kind": "like"}))
+    conn.execute("UPDATE ads SET misses = 2")
+    saved, page = ask(("GET", "/api/ads?tab=saved"), ("GET", "/api/ads/olx:1"))
+    assert saved[1]["items"][0]["gone"] and page[1]["gone"], "the page used to say the opposite of the list"
+
+
 def test_unknown_reaction_and_unknown_place(ask, conn, monkeypatch):
     monkeypatch.setattr(geo, "find_place", lambda q, cfg: None)
     put(conn, id="olx:1")

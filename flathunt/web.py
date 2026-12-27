@@ -221,6 +221,8 @@ async def _alive(request, row):
     """False when the listing has been taken down. No answer in time counts as alive:
     everything there is to show is in the database already."""
     app, prefs = request.app, request[PREFS]
+    if (row["misses"] or 0) >= store.MISS_LIMIT:
+        return False
     # The place is a part of the key, because the check also finds the way to it
     if app[OUTSIDE].locked() or not _due(app[CHECKED], (row["id"], prefs.place_lat, prefs.place_lon)):
         return True
