@@ -150,6 +150,14 @@ def test_a_street_instead_of_a_house_is_not_an_exact_address(conn, cfg, nominati
     assert (ad["lat"], ad["street"], ad["street_conf"]) == (49.8011, "Трускавецька, 115", "вул")
 
 
+def test_an_unknown_letter_leads_to_the_building_next_door(conn, cfg, nominatim):
+    known, _ = nominatim
+    known["вулиця Наукова, 7, Львів"] = [hit(49.80, 24.0, "7-Б, Наукова вулиця")]
+    ad = base_ad(title="вул. Науковій, 7Г")
+    geo.locate(conn, ad, cfg)
+    assert (ad["lat"], ad["street"], ad["street_conf"]) == (49.80, "Наукова, 7Г", "вул+буд")
+
+
 def test_a_building_found_later_is_no_longer_a_district(conn, cfg, nominatim):
     known, _ = nominatim
     known["вулиця Наукова, 7, Львів"] = [hit(49.80, 24.0, "7, Наукова вулиця")]

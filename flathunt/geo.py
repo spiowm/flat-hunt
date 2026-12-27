@@ -455,7 +455,8 @@ def locate(conn, ad, cfg):
     # The locative ends in "ій", and no name does
     declined = undecline(name)
     names = [n for n in ((declined, name) if name.endswith("ій") else (name, declined)) if n]
-    numbers = [house] if house else []
+    # The map often knows the building and not its letter
+    numbers = dict.fromkeys([house, re.match(r"\d+", house).group()]) if house else ()
     point, doubt = None, False
     for number, spelling in [(n, s) for n in numbers for s in names]:
         if point:
