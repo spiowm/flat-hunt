@@ -1,5 +1,6 @@
 """Conversations with the bot against a fake Telegram, without network."""
 import asyncio
+import re
 import threading
 
 import pytest
@@ -207,6 +208,22 @@ def test_hidden_flat_leaves_the_list_and_never_returns(env, conn, cfg):
         assert first not in handlers._lists[(1001, "f")]
 
     asyncio.run(talk())
+
+
+def test_the_filters_promise_as_many_flats_as_the_list_shows(env, conn):
+    ready(conn)
+    flats(conn, 3)
+    store.react(conn, 1001, "olx:0", "hide")
+
+    async def talk():
+        user = person(env)
+        await user.send("/settings")
+        promised = last_text(env)
+        await user.send(screens.FIND)
+        return promised
+
+    assert "Зараз підходить: 2 квартири" in re.sub("<.*?>", "", asyncio.run(talk()))
+    assert len(handlers._lists[(1001, "f")]) == 2
 
 
 def test_a_hidden_flat_does_not_come_back_as_its_own_copy(env, conn):

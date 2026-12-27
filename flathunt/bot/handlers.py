@@ -130,12 +130,14 @@ async def failed(event):
             await update.message.answer(text)
 
 
-def _count(conn, cfg, prefs):
-    return len(delivery.matches(conn, cfg, prefs))
+def _fitting(conn, cfg, chat_id, prefs):
+    """What fits, best first, without what the person has hidden or reported."""
+    reacted = store.reactions(conn, chat_id)
+    return [ad["id"] for ad in delivery.matches(conn, cfg, prefs) if reacted.get(ad["id"]) in (None, "like")]
 
 
 def _render(step, flow, conn, cfg, user, prefs):
-    count = _count(conn, cfg, prefs)
+    count = len(_fitting(conn, cfg, user["chat_id"], prefs))
     if step == "settings":
         return screens.settings(prefs, user["state"], count)
     if step == "budget":
@@ -262,7 +264,7 @@ async def go(query, callback_data, conn, cfg, user, prefs):
 async def _finish(query, conn, cfg, user, prefs):
     """The questions are answered: start the search and show what there is already."""
     _activate(conn, cfg, user["chat_id"], prefs)
-    found = _count(conn, cfg, prefs)
+    found = len(_fitting(conn, cfg, user["chat_id"], prefs))
     store.log_event(conn, user["chat_id"], "onboarded", found=found, **_shape(prefs))
     await _put(query, f"<b>Готово, шукаю для тебе</b>\n\n{screens.summary(prefs)}")
     text = (f"Уже є {cards.flats(found, prefs.rooms)}, дивись нижче. Про нові напишу, щойно з'являться."
@@ -498,10 +500,8 @@ def _build_list(what, conn, cfg, user, prefs):
     chat_id = user["chat_id"]
     if what == "s":
         return [r["id"] for r in store.favourites(conn, chat_id)]
-    reacted = store.reactions(conn, chat_id)
     viewed = store.viewed_ids(conn, chat_id)
-    found = [ad["id"] for ad in delivery.matches(conn, cfg, prefs)
-             if reacted.get(ad["id"]) in (None, "like")]
+    found = _fitting(conn, cfg, chat_id, prefs)
     # What has not been looked at yet goes first, both parts best first
     return [i for i in found if i not in viewed] + [i for i in found if i in viewed]
 
