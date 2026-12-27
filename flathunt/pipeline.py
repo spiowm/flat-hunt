@@ -40,9 +40,7 @@ def save(conn, ads, cfg):
                        if prev[f] is not None})
         if ad.get("coords_from_source"):
             geo.locate(conn, ad, cfg)      # no requests: the point is already there
-        was = store.record_price(conn, ad["id"], ad.get("price"))
-        if was:
-            ad["price_prev"] = was
+        store.record_price(conn, ad["id"], ad.get("price"))
         if store.upsert(conn, ad):
             # A crawl takes minutes, and until the end of it nobody has looked
             # whether this is a scam, a daily rent or a copy

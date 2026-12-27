@@ -68,7 +68,6 @@ CREATE TABLE IF NOT EXISTS ads (
     photo_urls     TEXT,                  -- JSON list
     photo_rooms    TEXT,
     photo_hash     TEXT,
-    price_prev     INTEGER,
     price_drop     INTEGER,
     days_listed    INTEGER,
     llm_done       INTEGER DEFAULT 0,
@@ -151,7 +150,7 @@ CREATE TABLE IF NOT EXISTS runs (
 
 # Fields where None means "clear", not "unknown"
 CLEARABLE = {"unfit", "risk_level", "risk_flags", "dup_of", "price_drop",
-             "price_prev", "source_group", "layout_status"}
+             "source_group", "layout_status"}
 
 
 def now():
@@ -582,21 +581,15 @@ def drop_between(before, after):
 
 
 def record_price(conn, ad_id, price):
-    """Price snapshot. Returns the previous price if it changed."""
+    """Price snapshot, when it has changed."""
     if price is None:
-        return None
+        return
     prev = conn.execute(
         "SELECT price FROM price_history WHERE ad_id = ? ORDER BY ts DESC LIMIT 1", (ad_id,)
     ).fetchone()
-    if prev is None:
+    if prev is None or prev["price"] != price:
         conn.execute("INSERT OR IGNORE INTO price_history (ad_id, price, ts) VALUES (?, ?, ?)",
                      (ad_id, price, now()))
-        return None
-    if prev["price"] != price:
-        conn.execute("INSERT OR IGNORE INTO price_history (ad_id, price, ts) VALUES (?, ?, ?)",
-                     (ad_id, price, now()))
-        return prev["price"]
-    return None
 
 
 def refresh_market_signals(conn):
