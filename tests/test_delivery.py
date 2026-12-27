@@ -14,6 +14,7 @@ from flathunt.prefs import DAILY
 from .test_bot import env, flats, ready  # noqa: F401
 
 quiet_now = delivery.quiet_now          # the fixture `env` turns the night off
+send_card = delivery.send_card
 
 
 @pytest.fixture()
@@ -123,3 +124,64 @@ def test_a_chat_that_refuses_everything_is_not_tried_with_every_flat(env, conn, 
     env.on(SendMessage).raises(TelegramBadRequest, "Bad Request: chat not found")
     assert rounds(env, conn, cfg, 1) == [0]
     assert env.calls.count(SendMessage) == delivery.PER_PASS
+
+
+def while_on_its_way(monkeypatch, happens):
+    """Something happens after Telegram has taken a card and before its answer is back."""
+    real = delivery.send_card
+
+    async def slow(*args, **kwargs):
+        message = await real(*args, **kwargs)
+        happens()
+        await asyncio.sleep(0.01)
+        return message
+
+    monkeypatch.setattr(delivery, "send_card", slow)
+
+
+def test_a_card_sent_while_the_bot_was_being_stopped_does_not_come_again(env, conn, cfg, monkeypatch):
+    ready(conn)
+    flats(conn, 2)
+
+    async def stopped():
+        round_ = asyncio.ensure_future(delivery.deliver(env.bot, conn, cfg))
+        while_on_its_way(monkeypatch, round_.cancel)
+        with pytest.raises(asyncio.CancelledError):
+            await round_
+
+    asyncio.run(stopped())
+    monkeypatch.setattr(delivery, "send_card", send_card)
+    assert rounds(env, conn, cfg, 1) == [1]
+    assert len(told(env)) == len(set(told(env))) == 2
+
+
+def test_nothing_is_noted_about_somebody_who_has_just_deleted_everything(env, conn, cfg, monkeypatch):
+    ready(conn)
+    flats(conn, 9)
+    while_on_its_way(monkeypatch, lambda: store.forget_user(conn, 1001))
+    rounds(env, conn, cfg, 1)
+    for table in ("users", "deliveries", "events", "reactions"):
+        assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+    assert len(told(env)) == 1
+
+
+def test_a_saved_flat_is_reported_at_every_turn_and_only_once(env, conn, cfg):
+    """Cheaper twice, dearer and back, taken down, back again and cheaper."""
+    ready(conn)
+    flats(conn, 1)
+    store.mark_sent(conn, 1001, ["olx:0"])
+    store.react(conn, 1001, "olx:0", "like")
+
+    def price(value):
+        conn.execute("UPDATE ads SET price = ?", (value,))
+
+    def misses(value):
+        conn.execute("UPDATE ads SET misses = ?", (value,))
+        store.follow_copies(conn)
+
+    for change, value in ((price, 9000), (price, 8000), (price, 9500), (price, 8000), (misses, 2), (misses, 0),
+                          (price, 7000)):
+        change(value)
+        conn.commit()
+        rounds(env, conn, cfg, 2)
+    assert [m.text[0] for m in env.calls.all(SendMessage)] == ["📉", "📉", "😔", "📉"]

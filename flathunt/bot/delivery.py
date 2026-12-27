@@ -160,14 +160,35 @@ def _unchanged(conn, user):
     return now is not None and now["state"] == "active" and now["prefs"] == user["prefs"]
 
 
-async def _patiently(send):
-    """Telegram itself says how long to wait, and after that the same message goes through."""
-    try:
-        return await send()
-    except TelegramRetryAfter as exc:
-        log.warning("telegram asks to wait %s s", exc.retry_after)
-        await asyncio.sleep(exc.retry_after)
-        return await send()
+async def _sent(conn, chat_id, send, note):
+    """Send a message and note it, as one step.
+
+    While it is on its way the bot may be stopped, and the same card would come
+    again after the restart. Or the person may delete everything, and then
+    nothing is noted. If Telegram asks to wait, the message goes out after that.
+    """
+    async def both():
+        await send()
+        if store.get_user(conn, chat_id) is not None:
+            note()
+
+    for last in (False, True):
+        step = asyncio.ensure_future(both())
+        try:
+            return await asyncio.shield(step)
+        except asyncio.CancelledError:
+            await asyncio.wait([step])
+            raise
+        except TelegramRetryAfter as exc:
+            if last:
+                raise
+            log.warning("telegram asks to wait %s s", exc.retry_after)
+            await asyncio.sleep(exc.retry_after)
+
+
+def _note_push(conn, chat_id, ad):
+    store.mark_sent(conn, chat_id, [ad["id"]], "push")
+    store.log_event(conn, chat_id, "push", ad["id"], score=ad["score"])
 
 
 async def _notify(bot, conn, cfg, user, prices):
@@ -193,7 +214,8 @@ async def _notify(bot, conn, cfg, user, prices):
         if not _unchanged(conn, user):
             return sent
         try:
-            await _patiently(partial(send_card, bot, chat_id, ad, prefs, prices))
+            await _sent(conn, chat_id, partial(send_card, bot, chat_id, ad, prefs, prices),
+                        partial(_note_push, conn, chat_id, ad))
         except TelegramBadRequest as exc:
             # A card that cannot be sent stays in the list. Raised further, it would
             # come first in every round and stop everything behind it for good
@@ -201,15 +223,13 @@ async def _notify(bot, conn, cfg, user, prices):
             store.mark_sent(conn, chat_id, [ad["id"]], "backlog")
             limit -= 1
             continue
-        store.mark_sent(conn, chat_id, [ad["id"]], "push")
-        store.log_event(conn, chat_id, "push", ad["id"], score=ad["score"])
         sent += 1
         await asyncio.sleep(PAUSE)
-    if left and sent:
+    if left and sent and _unchanged(conn, user):
         text = f"І ще {cards.flats(len(left), prefs.rooms)} під твої фільтри."
-        await _patiently(partial(bot.send_message, chat_id, text, reply_markup=screens.markup(
-            [[screens._button("Показати", screens.Go(to="find"))]])))
-        store.mark_sent(conn, chat_id, [ad["id"] for ad in left], "backlog")
+        show = screens.markup([[screens._button("Показати", screens.Go(to="find"))]])
+        await _sent(conn, chat_id, partial(bot.send_message, chat_id, text, reply_markup=show),
+                    partial(store.mark_sent, conn, chat_id, [ad["id"] for ad in left], "backlog"))
     if daily:
         # After sending: what is out is noted card by card, so a digest that broke
         # off is continued by the next round and not put off till tomorrow
@@ -220,19 +240,20 @@ async def _notify(bot, conn, cfg, user, prices):
 async def _favourites_news(bot, conn, user):
     """A saved flat got cheaper or disappeared: the two things worth a message."""
     chat_id, prefs = user["chat_id"], Prefs.loads(user["prefs"])
-    if quiet_now(prefs):
+    if quiet_now(prefs) or not _unchanged(conn, user):
         return
     for ad in store.favourites(conn, chat_id):
         name = cards.escape(ad["street"] or ad["title"] or cards.kind(ad))
         if (ad["misses"] or 0) >= store.MISS_LIMIT:
-            text = f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}."
-            await _patiently(partial(bot.send_message, chat_id, text))
-            store.react(conn, chat_id, ad["id"], "gone")        # after sending, so that a failure repeats it
+            text, now = f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}.", "gone"
         elif drop := store.drop_between(ad["saved_price"], ad["price"]):
             text = (f"📉 Збережена {cards.kind(ad)} подешевшала на {cards.money(drop)}: "
                     f"<b>{name}</b>, тепер {cards.money(ad['price'])}.\n{ad['url']}")
-            await _patiently(partial(bot.send_message, chat_id, text))
-            store.react(conn, chat_id, ad["id"], "like")        # remembers the new price
+            now = "like"                    # saved again, it remembers the new price
+        else:
+            continue
+        await _sent(conn, chat_id, partial(bot.send_message, chat_id, text),
+                    partial(store.react, conn, chat_id, ad["id"], now))
 
 
 async def deliver(bot, conn, cfg):
@@ -250,7 +271,8 @@ async def deliver(bot, conn, cfg):
             await _favourites_news(bot, conn, user)
         except TelegramForbiddenError:
             store.set_user(conn, user["chat_id"], state="blocked")
-            store.log_event(conn, user["chat_id"], "blocked")
+            if store.get_user(conn, user["chat_id"]) is not None:       # deleted everything, then blocked
+                store.log_event(conn, user["chat_id"], "blocked")
         except TelegramRetryAfter as exc:
             log.warning("telegram asks to wait %s s", exc.retry_after)
             await asyncio.sleep(exc.retry_after)
