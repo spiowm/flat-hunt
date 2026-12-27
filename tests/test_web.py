@@ -277,6 +277,15 @@ def test_saving_the_filters_does_not_cancel_what_was_due(ask, conn, cfg):
     assert [ad["id"] for ad in delivery.fresh_for(conn, cfg, store.get_user(conn, 1001), prefs)] == ["olx:1"]
 
 
+@pytest.mark.parametrize(("before", "due"), [("active", ["olx:1"]), ("paused", [])])
+def test_only_a_real_end_of_the_pause_forgets_what_was_due(ask, conn, cfg, before, due):
+    ask(("POST", "/api/prefs", FILTERS), ("POST", "/api/state", {"state": before}))
+    put(conn, id="olx:1")
+    assert ask(("POST", "/api/state", {"state": "active"}))[0] == (200, {"state": "active"})
+    user = store.get_user(conn, 1001)
+    assert [ad["id"] for ad in delivery.fresh_for(conn, cfg, user, web.Prefs.loads(user["prefs"]))] == due
+
+
 def post(conn, cfg, path, body, kind="application/json"):
     """Send bytes as they are, for the bodies that no client would make."""
     async def go():

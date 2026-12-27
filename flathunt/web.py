@@ -339,7 +339,7 @@ async def state(request):
     if value not in ("active", "paused") or not request[PREFS].ready:
         raise ValueError("state")
     conn, chat_id = request.app[CONN], request[USER]["chat_id"]
-    if value == "active":
+    if value == "active" and request[USER]["state"] != "active":      # otherwise it cancels what is due
         delivery.remember_backlog(conn, request.app[CFG], chat_id, request[PREFS])
     store.set_user(conn, chat_id, state=value)
     store.log_event(conn, chat_id, "resume" if value == "active" else "pause", where="app")
