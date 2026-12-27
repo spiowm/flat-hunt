@@ -327,7 +327,14 @@ function likeButton(ad, cls = 'tap') {
   }, icon('i-heart'));
 }
 
-const react = (id, kind) => api(`/ads/${encodeURIComponent(id)}/react`, { body: { kind } });
+const reacting = new Map();    // id -> the last request about it
+/** One request at a time for a listing: quick taps must reach the server in their order. */
+function react(id, kind) {
+  const send = () => api(`/ads/${encodeURIComponent(id)}/react`, { body: { kind } });
+  const sent = (reacting.get(id) ?? Promise.resolve()).then(send, send);
+  reacting.set(id, sent);
+  return sent;
+}
 
 function setLiked(ad, liked) {
   if (ad.liked !== liked) me.saved = Math.max(0, me.saved + (liked ? 1 : -1));
