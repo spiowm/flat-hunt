@@ -4,7 +4,7 @@ Every case here is a regression that reached production and cost either
 a missed flat or a wrong recommendation. They are written against the
 failure, not against the happy path.
 """
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -160,10 +160,27 @@ def test_two_copies_never_hide_each_other(conn):
 def test_stolen_photos_are_hidden(conn):
     """The level was once written in Ukrainian while the filter looked for the
     English word, so listings with stolen photos were sent out as usual."""
-    put(conn, id="olx:1", street="Зелена, 5", price=9000, photo_hash="ffff0000ffff0000")
-    put(conn, id="olx:2", street="Наукова, 7", price=12000, photo_hash="ffff0000ffff0000")
+    young = (datetime.now(UTC) - timedelta(days=200)).isoformat()
+    put(conn, id="olx:1", area=65, floor=6, price=27000, user_created=young, photo_hash="ffff0000ffff0000")
+    put(conn, id="olx:2", area=90, floor=4, price=23400, user_created=young, photo_hash="ffff0000ffff0000")
     assert dedup.sweep(conn) == (0, 2)
     assert store.live_ads(conn) == []
+
+
+def test_agencies_describing_one_flat_differently_are_not_thieves(conn):
+    """A full crawl marked forty listings as stolen, and every one was the same
+    flat with another street, area or number of rooms."""
+    put(conn, id="olx:1", street="Пасічна", rooms=1, area=57, floor=2, price=35930, photo_hash="c0f0ff69253ffec3")
+    put(conn, id="lun:1", street="Рудакі, 5", rooms=2, area=57, floor=2, price=35811, photo_hash="c4f0ffe9253ffec3")
+    assert dedup.sweep(conn) == (1, 0)
+
+
+def test_one_photo_for_a_whole_building_is_only_a_remark(conn):
+    old = "2017-11-11T00:00:00+00:00"
+    put(conn, id="olx:1", area=47, floor=3, price=31478, user_created=old, photo_hash="ffff0000ffff0000")
+    put(conn, id="olx:2", area=40, floor=2, price=31478, user_created=old, photo_hash="ffff0000ffff0000")
+    dedup.sweep(conn)
+    assert {a["risk_level"] for a in store.live_ads(conn)} == {"medium"}
 
 
 # --------------------------------------------------------------------------

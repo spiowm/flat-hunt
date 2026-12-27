@@ -11,7 +11,7 @@ duplicates of each other, which hid the flat altogether.
 """
 from . import photo, risk, store
 
-STOLEN = "ті самі фото на іншій адресі"
+STOLEN = "ті самі фото в іншої квартири"
 
 
 class _Groups:
@@ -47,6 +47,22 @@ def _same_place(a, b):
     return street_a[:5] == street_b[:5] and (not house_a or not house_b or house_a == house_b)
 
 
+def _close(a, b, share):
+    return not a or not b or abs(a - b) <= share * max(a, b)
+
+
+def _same_flat(a, b):
+    """Whether two listings under the same picture are one flat.
+
+    Two of three have to agree: the floor, the area, the price. Agents competing
+    for one flat mix up any one of these, write the neighbouring street and
+    count the kitchen as a room or not, so the address is not asked at all.
+    """
+    agree = (not a["floor"] or not b["floor"] or a["floor"] == b["floor"],
+             _close(a["area"], b["area"], 0.1), _close(a["price"], b["price"], 0.1))
+    return sum(agree) >= 2
+
+
 def _photo_clusters(rows):
     clusters = []
     for row in rows:
@@ -71,7 +87,7 @@ def sweep(conn):
     """Recompute duplicates over live listings. Returns (duplicates, stolen photos)."""
     rows = conn.execute(
         """SELECT id, url, source, price, area, floor, rooms, street, first_seen, is_business,
-                  photo_hash, risk_flags, risk_level
+                  photo_hash, risk_flags, risk_level, user_created
            FROM ads WHERE ifnull(misses, 0) < ? AND unfit IS NULL""", (store.MISS_LIMIT,)).fetchall()
     groups = _Groups()
 
@@ -89,18 +105,17 @@ def sweep(conn):
 
     stolen = 0
     for cluster in _photo_clusters(rows):
-        first = cluster[0]
-        same = [r for r in cluster if r["rooms"] == first["rooms"] and
-                (r["price"] == first["price"] or _same_place(r["street"], first["street"]))]
-        for row in same[1:]:
-            groups.join(row["id"], first["id"])
-        # Different addresses under the same pictures: the pictures were taken
-        # from somewhere. An agency logo as the first photo looks the same way,
-        # but it repeats dozens of times, a stolen set does not.
-        others = [r for r in cluster if r not in same]
-        if others and len(cluster) <= 4:
+        for i, row in enumerate(cluster):
+            for other in cluster[:i]:
+                if _same_flat(row, other):
+                    groups.join(row["id"], other["id"])
+        # Another flat under the same picture. Agencies do it out of laziness,
+        # one photo for a whole building, a scheme does it with accounts made
+        # for the purpose. An agency logo repeats dozens of times and is skipped.
+        if len({groups.find(r["id"]) for r in cluster}) > 1 and len(cluster) <= 4:
             for row in cluster:
-                risk.mark(conn, row, STOLEN, "high")
+                age = risk.age_days(row["user_created"])
+                risk.mark(conn, row, STOLEN, "high" if age is not None and age < 365 else "medium")
                 stolen += 1
 
     members = {}
