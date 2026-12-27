@@ -67,6 +67,14 @@ def site(*ads, complete=False):
     return Site
 
 
+def test_judging_does_not_wait_for_a_write_of_its_own(conn, cfg):
+    ad_id = put(conn)
+    conn.execute("UPDATE ads SET unfit = 'not checked yet' WHERE id = ?", (ad_id,))
+    assert conn.in_transaction
+    pipeline.judge(conn, cfg)
+    assert store.get_ad(conn, ad_id)["unfit"] is None
+
+
 def test_a_listing_that_came_back_is_shown_again(conn, cfg, monkeypatch):
     """relviv is never read to the end, and only a complete list used to bring
     anything back: a flat bumped to the first page after ten days stayed hidden."""

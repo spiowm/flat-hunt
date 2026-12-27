@@ -206,6 +206,7 @@ def draft(conn):
     marked yet, copies not merged. In place it also rewrote every listing on every
     pass, 23 MB each time, and kept the bot waiting for its turn to write.
     """
+    conn.commit()                # with a transaction open the copy would be waited for forever
     work = sqlite3.connect(":memory:")
     work.row_factory = sqlite3.Row
     try:
