@@ -57,7 +57,7 @@ def _any(text, words):
 def unfit(ad, cfg):
     """Reason to hide a listing from everybody, or None."""
     text, is_room = text_of(ad), ad.get("rooms") == ROOM
-    haystack = f"{text} {(ad.get('restrictions') or '').lower()}"
+    haystack = f"{text} {ad.get('restrictions') or ''} {ad.get('renovation') or ''}".lower()
     for bad in (cfg.get("exclude_text") or []) + (cfg.get(f"exclude_from_{'rooms' if is_room else 'flats'}") or []):
         if bad in haystack:
             return f"text: {bad}"

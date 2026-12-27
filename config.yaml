@@ -25,12 +25,28 @@ collector:
   delay: 2.5               # seconds between requests to one site
   photo_hashes_per_pass: 400
 
-# Never shown to anybody. Looked up in the title, the description and the notes
+# Never shown to anybody. Looked up in the title, the description, the notes and the state of repair
 exclude_text:
   - подобово
   - подобову
   - погодинно
   - посуточно
+  - на новий рік
+  # Offices, and flats without a bathroom or a floor. They top the list of the
+  # cheapest. "Можна під офіс" and "без ремонту" are said of ordinary flats too
+  - нежитлове приміщення
+  - офісне приміщення
+  - оренда приміщення
+  - комерційного приміщення
+  - під складські
+  - не придатна для житла
+  - після будівельників
+  - під чистову обробку
+  - стан забудовника
+  - нульовий цикл
+  - 0 - цикл
+  - квартира під ремонт
+  - потребує ремонту
 # People post dormitories and rooms in shared flats under "flats". Among rooms
 # the same words mean exactly what is being looked for
 exclude_from_flats:

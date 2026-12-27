@@ -1,9 +1,11 @@
 """Selection rules measured on the live database: what is hidden from everybody, and what is not."""
 from datetime import UTC, datetime, timedelta
 
-from flathunt import dedup, risk, store
+import pytest
 
-from .conftest import put
+from flathunt import dedup, match, risk, store
+
+from .conftest import base_ad, put
 
 
 def _ago(days):
@@ -56,3 +58,22 @@ def test_a_copy_of_a_hidden_listing_is_hidden_with_it(conn):
     conn.execute("UPDATE ads SET unfit = 'not checked yet' WHERE id = 'olx:3'")
     dedup.sweep(conn)
     assert {r["id"] for r in store.live_ads(conn)} == {"lun:2", "olx:2", "lun:3"}
+
+
+@pytest.mark.parametrize("text, hidden", [
+    ("Наразі квартира не придатна для житла, можна як склад", True),
+    ("Квартира 54 кв.м, 4 поверх.\n0 - цикл.", True),
+    ("Здається квартира під ремонт, цокольний поверх", True),
+    ("Квартира під офіс, як нежитлове приміщення", True),
+    ("Оренда квартири на Новий Рік 2027", True),
+    ("Без ремонту, стан житловий, здаю місцевим", False),
+    ("Простора квартира, можна під офіс", False),
+    ("Комерційний тариф на електроенергію", False),
+])
+def test_places_nobody_can_live_in_are_hidden(cfg, text, hidden):
+    assert bool(match.unfit(base_ad(description=text), cfg)) is hidden
+
+
+def test_the_state_of_repair_is_read_from_its_field_too(cfg):
+    assert match.unfit(base_ad(renovation="Під чистову обробку"), cfg)
+    assert not match.unfit(base_ad(renovation="Житловий стан"), cfg)
