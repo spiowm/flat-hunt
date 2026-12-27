@@ -966,7 +966,7 @@ function factsPart(ad) {
 function copiesPart(ad) {
   const rows = ad.copies.filter((copy) => https(copy.url));
   if (!rows.length) return null;
-  return h('section', {}, h('h2', {}, 'Ця ж квартира в інших'), h('ul', { class: 'copies' }, rows.map((copy) => h('li', {},
+  return h('section', {}, h('h2', {}, 'Ця ж квартира в інших оголошеннях'), h('ul', { class: 'copies' }, rows.map((copy) => h('li', {},
     h('button', { type: 'button', onclick: () => openLink(copy.url) },
       h('b', {}, money(copy.price)),
       h('span', { class: 'muted' }, [copy.site, copy.owner ? 'власник' : 'агенція', copy.warn && 'обережно'].filter(Boolean).join(' · ')),
