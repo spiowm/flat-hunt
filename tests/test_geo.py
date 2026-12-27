@@ -255,6 +255,16 @@ def test_a_person_does_not_wait_half_a_minute(cfg, monkeypatch):
     assert len(waits) == 2 and sum(waits) <= 20
 
 
+def test_the_second_geocoder_answers_when_the_first_is_down(cfg, monkeypatch):
+    def get(url, **kwargs):
+        if "photon" in url:
+            raise OSError("timeout")
+        return Answer([hit(49.80, 24.0, "7, Наукова вулиця") | {"address": {"road": "Наукова вулиця", "house_number": "7"}}])
+
+    monkeypatch.setattr(geo.requests, "get", get)
+    assert geo.find_place("вул. Наукова 7а", cfg) == ("Наукова вулиця, 7", 49.80, 24.0)
+
+
 @pytest.mark.parametrize("down", [(), ("photon",), ("nominatim",), ("photon", "nominatim")])
 def test_no_such_place_is_said_only_when_both_have_answered(cfg, monkeypatch, down):
     """During an outage a person read that there is no such address in Lviv."""
@@ -270,6 +280,16 @@ def test_no_such_place_is_said_only_when_both_have_answered(cfg, monkeypatch, do
             geo.find_place("Вигадана 7", cfg)
     else:
         assert geo.find_place("Вигадана 7", cfg) is None
+
+
+def test_a_house_is_not_replaced_by_a_library(cfg, monkeypatch):
+    def place(lon, lat, **props):
+        return {"properties": {"city": "Львів"} | props, "geometry": {"coordinates": [lon, lat]}}
+
+    found = [place(24.01, 49.81, name="Наукова бібліотека"), place(24.02, 49.82, street="Наукова", housenumber="71"),
+             place(24.03, 49.83, street="Наукова", housenumber="7-А")]
+    monkeypatch.setattr(geo.requests, "get", lambda *a, **k: Answer({"features": found}))
+    assert geo.find_place("Наукова 7", cfg) == ("Наукова, 7-А", 49.83, 24.03)
 
 
 def test_a_person_does_not_stand_behind_the_collector(cfg, monkeypatch):
