@@ -23,6 +23,7 @@ from aiogram.types import (
     Update,
     User,
 )
+from aiogram.types import Message as TelegramMessage
 
 from flathunt import geo, store
 from flathunt.bot import app, delivery, handlers, screens
@@ -384,6 +385,13 @@ def test_a_group_that_removes_the_bot_does_not_silence_the_private_chat(env, con
     ready(conn)
     asyncio.run(from_telegram(env, "kicked", GROUP))
     assert store.get_user(conn, 1001)["state"] == "active"
+
+
+def test_strangers_in_a_group_do_not_take_the_places(env, conn, cfg):
+    cfg["bot"]["max_users"] = 1
+    asyncio.run(env.dispatcher.feed_update(env.bot, Update(update_id=9, message=TelegramMessage(
+        message_id=1, date=0, chat=GROUP, from_user=User(id=777, is_bot=False, first_name="Чужий"), text="/start"))))
+    assert store.get_user(conn, 777) is None and len(env.calls) == 0
 
 
 @pytest.mark.parametrize("way", ["pause twice", "old buttons", "a location instead of a budget"])

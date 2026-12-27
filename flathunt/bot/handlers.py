@@ -52,8 +52,9 @@ class People(BaseMiddleware):
         self.conn, self.cfg = conn, cfg
 
     async def __call__(self, handler, event, data):
-        who = data.get("event_from_user")
-        if who is None or who.is_bot:
+        who, chat = data.get("event_from_user"), data.get("event_chat")
+        # Whoever writes in a group with the bot has not come to it, and would take one of the places
+        if who is None or who.is_bot or (chat and chat.type != ChatType.PRIVATE):
             return None
         if isinstance(event, ChatMemberUpdated):
             # Blocking the bot after /delete must not bring the person back
