@@ -25,6 +25,13 @@ collector:
   delay: 2.5               # seconds between requests to one site
   photo_hashes_per_pass: 400
 
+# LUN lists the towns around as Lviv, and their streets are then looked up in Lviv
+# and found in the wrong district. Sokilnyky stays: its new blocks continue the
+# streets of Lviv, and OLX calls the very same houses Lviv
+towns:
+  - Львів
+  - Сокільники
+
 # Never shown to anybody. Looked up in the title, the description, the notes and the state of repair
 exclude_text:
   - подобово

@@ -77,3 +77,9 @@ def test_places_nobody_can_live_in_are_hidden(cfg, text, hidden):
 def test_the_state_of_repair_is_read_from_its_field_too(cfg):
     assert match.unfit(base_ad(renovation="Під чистову обробку"), cfg)
     assert not match.unfit(base_ad(renovation="Житловий стан"), cfg)
+
+
+def test_towns_around_are_not_lviv(cfg):
+    assert match.unfit(base_ad(city="Винники"), cfg)
+    for city in ("Львів", "Сокільники", None):
+        assert match.unfit(base_ad(city=city), cfg) is None
