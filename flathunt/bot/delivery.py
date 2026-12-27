@@ -2,6 +2,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from aiogram.exceptions import (
@@ -159,14 +160,21 @@ def _unchanged(conn, user):
     return now is not None and now["state"] == "active" and now["prefs"] == user["prefs"]
 
 
+async def _patiently(send):
+    """Telegram itself says how long to wait, and after that the same message goes through."""
+    try:
+        return await send()
+    except TelegramRetryAfter as exc:
+        log.warning("telegram asks to wait %s s", exc.retry_after)
+        await asyncio.sleep(exc.retry_after)
+        return await send()
+
+
 async def _notify(bot, conn, cfg, user, prices):
     prefs, chat_id = Prefs.loads(user["prefs"]), user["chat_id"]
     daily = prefs.schedule == DAILY
     if not prefs.ready or (daily and not digest_due(user)) or (not daily and quiet_now(prefs)):
         return 0
-    if daily:
-        # Before sending: a failure halfway must not start the digest again
-        store.set_user(conn, chat_id, last_digest=store.now())
 
     found = fresh_for(conn, cfg, user, prefs)
     limit, sent = (DIGEST_SIZE if daily else PER_PASS), 0
@@ -181,16 +189,20 @@ async def _notify(bot, conn, cfg, user, prices):
             continue
         if not _unchanged(conn, user):
             return sent
-        await send_card(bot, chat_id, ad, prefs, prices)
+        await _patiently(partial(send_card, bot, chat_id, ad, prefs, prices))
         store.mark_sent(conn, chat_id, [ad["id"]], "push")
         store.log_event(conn, chat_id, "push", ad["id"], score=ad["score"])
         sent += 1
         await asyncio.sleep(PAUSE)
     if left and sent:
-        store.mark_sent(conn, chat_id, [ad["id"] for ad in left], "backlog")
         text = f"І ще {cards.flats(len(left), prefs.rooms)} під твої фільтри."
-        await bot.send_message(chat_id, text, reply_markup=screens.markup(
-            [[screens._button("Показати", screens.Go(to="find"))]]))
+        await _patiently(partial(bot.send_message, chat_id, text, reply_markup=screens.markup(
+            [[screens._button("Показати", screens.Go(to="find"))]])))
+        store.mark_sent(conn, chat_id, [ad["id"] for ad in left], "backlog")
+    if daily:
+        # After sending: what is out is noted card by card, so a digest that broke
+        # off is continued by the next round and not put off till tomorrow
+        store.set_user(conn, chat_id, last_digest=store.now())
     return sent
 
 
@@ -202,12 +214,13 @@ async def _favourites_news(bot, conn, user):
     for ad in store.favourites(conn, chat_id):
         name = cards.escape(ad["street"] or ad["title"] or cards.kind(ad))
         if (ad["misses"] or 0) >= store.MISS_LIMIT:
-            await bot.send_message(chat_id, f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}.")
+            text = f"😔 Збережене оголошення зняли: <b>{name}</b>, {cards.money(ad['price'])}."
+            await _patiently(partial(bot.send_message, chat_id, text))
             store.react(conn, chat_id, ad["id"], "gone")        # after sending, so that a failure repeats it
         elif drop := store.drop_between(ad["saved_price"], ad["price"]):
-            await bot.send_message(
-                chat_id, f"📉 Збережена {cards.kind(ad)} подешевшала на {cards.money(drop)}: "
-                         f"<b>{name}</b>, тепер {cards.money(ad['price'])}.\n{ad['url']}")
+            text = (f"📉 Збережена {cards.kind(ad)} подешевшала на {cards.money(drop)}: "
+                    f"<b>{name}</b>, тепер {cards.money(ad['price'])}.\n{ad['url']}")
+            await _patiently(partial(bot.send_message, chat_id, text))
             store.react(conn, chat_id, ad["id"], "like")        # remembers the new price
 
 
