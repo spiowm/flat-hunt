@@ -1375,9 +1375,8 @@ const mapScreen = {
     this.map.getSource('ads')?.setData(data);
     const lost = this.ads.length - data.features.length;
     const parts = [
-      !this.ads.length && 'Під твої фільтри зараз нічого немає.',
-      this.ads.length > 0 && !data.features.length && 'Жодне оголошення не має адреси.',
-      lost > 0 && `Ще ${flats(lost, me.prefs.rooms)} без точного місця, вони в Пошуку.`,
+      !this.ads.length && 'Під твої фільтри зараз нічого немає. Що послабити, підкаже Пошук.',
+      lost > 0 && `${data.features.length ? 'Ще ' : ''}${flats(lost, me.prefs.rooms)} без точного місця, дивись у Пошуку.`,
       data.features.some((f) => !f.properties.exact) && 'Контур: відома лише вулиця.',
     ].filter(Boolean);
     this.note.textContent = parts.join(' ');
