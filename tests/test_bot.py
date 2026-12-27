@@ -491,6 +491,33 @@ def test_delete_takes_the_walks_to_the_place_and_a_block_brings_nothing_back(env
     assert [r["q"] for r in conn.execute("SELECT q FROM geocache")] == ["foot:49.8400,24.0300>49.8355,24.0149"]
 
 
+def test_a_like_after_a_restart_keeps_the_paging_buttons(env, conn):
+    ready(conn)
+    flats(conn, 3)
+
+    async def talk():
+        user = person(env)
+        await user.send(screens.FIND)
+        shown = handlers._lists[(1001, "f")][0]
+        handlers._lists.clear()
+        await user.click(Act(do="like", ad=shown, what="f", pos=0).pack())
+
+    asyncio.run(talk())
+    buttons = env.calls.all(EditMessageReplyMarkup)[-1].reply_markup.inline_keyboard
+    assert any("▶" in b.text for row in buttons for b in row)
+
+
+def test_a_like_counts_even_under_a_message_too_old_to_edit(env, conn):
+    ready(conn)
+    flats(conn, 1)
+    env.on(AnswerCallbackQuery).returns(True)
+    query = CallbackQuery(id="1", from_user=User(id=1001, is_bot=False, first_name="Оля"), chat_instance="x",
+                          data=Act(do="like", ad="olx:0").pack(),
+                          message=InaccessibleMessage(chat=PRIVATE, message_id=5, date=0))
+    asyncio.run(env.dispatcher.feed_update(env.bot, Update(update_id=8, callback_query=query)))
+    assert store.reactions(conn, 1001) == {"olx:0": "like"}
+
+
 def test_two_quick_taps_turn_one_page(env, conn, monkeypatch):
     ready(conn)
     flats(conn, 4)

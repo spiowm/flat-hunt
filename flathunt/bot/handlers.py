@@ -454,9 +454,12 @@ DONE = {"like": "Збережено", "unlike": "Прибрано з обран�
         "hide": "Більше не покажу", "rented": "Дякую, перевірю", "scam": "Дякую, попереджу інших"}
 
 
-async def _buttons(query, ad, prefs, conn, data):
+async def _buttons(query, ad, prefs, conn, cfg, user, data):
     liked = store.reactions(conn, query.from_user.id).get(ad["id"]) == "like"
-    total = len(_lists.get((query.from_user.id, data.what), []))
+    key = (query.from_user.id, data.what)
+    if data.pos >= 0 and key not in _lists:         # the bot has been restarted
+        _lists[key] = _build_list(data.what, conn, cfg, user, prefs)
+    total = len(_lists.get(key, []))
     try:
         await query.message.edit_reply_markup(
             reply_markup=screens.ad_buttons(dict(ad), prefs, liked, data.what, data.pos, total))
@@ -481,9 +484,15 @@ async def _photos(query, ad):
 async def act(query, callback_data, conn, cfg, user, prefs):
     do, chat_id, data = callback_data.do, user["chat_id"], callback_data
     ad = store.current(conn, data.ad)
-    if ad is None or not isinstance(query.message, Message):
+    if ad is None:
         return await query.answer("Це оголошення вже недоступне")
     store.log_event(conn, chat_id, do, ad["id"], where=data.what)
+    if not isinstance(query.message, Message):
+        # Telegram no longer lets the bot change an old message, but the choice still counts
+        if do not in DONE:
+            return await query.answer("Повідомлення застаре, відкрий підбірку знову")
+        store.react(conn, chat_id, ad["id"], None if do in ("unlike", "unhide") else do)
+        return await query.answer(DONE[do])
 
     if do == "photos":
         return await _photos(query, ad)
@@ -493,17 +502,16 @@ async def act(query, callback_data, conn, cfg, user, prefs):
     if do in ("like", "unlike", "back"):
         if do != "back":
             store.react(conn, chat_id, ad["id"], "like" if do == "like" else None)
-        await _buttons(query, ad, prefs, conn, data)
-        return await query.answer({"like": "Збережено", "unlike": "Прибрано з обраного"}.get(do))
+        await _buttons(query, ad, prefs, conn, cfg, user, data)
+        return await query.answer(DONE.get(do))
     if do == "unhide":
         store.react(conn, chat_id, ad["id"], None)
         shown = delivery.dress(conn, cfg, ad, prefs)
         await delivery.edit_card(query.message, shown, prefs, delivery.market_now(conn))
-        return await query.answer("Повернуто")
+        return await query.answer(DONE[do])
     if do in ("hide", "rented", "scam"):
         store.react(conn, chat_id, ad["id"], do)
-        await query.answer({"hide": "Більше не покажу", "rented": "Дякую, перевірю",
-                            "scam": "Дякую, попереджу інших"}[do])
+        await query.answer(DONE[do])
         if do == "rented":
             await delivery.verify(ad["id"], cfg, prefs)
         ids = _lists.get((chat_id, data.what))
