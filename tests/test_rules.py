@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from flathunt import dedup, match, risk, store
+from flathunt.prefs import Prefs
 
 from .conftest import base_ad, put
 
@@ -83,3 +84,20 @@ def test_towns_around_are_not_lviv(cfg):
     assert match.unfit(base_ad(city="Винники"), cfg)
     for city in ("Львів", "Сокільники", None):
         assert match.unfit(base_ad(city=city), cfg) is None
+
+
+@pytest.mark.parametrize("who, text, welcome", [
+    ("couple", "Квартира вільна, тільки для однієї людини. Без тварин", False),
+    ("couple", "Маленька квартира для 1го працюючого чоловіка", False),
+    ("couple", "Чудова квартира, розглянемо лише 1 працюючу особу", False),
+    ("friends", "Розглядають одну особу або пару", False),
+    ("couple", "Розглядають одну особу або пару", True),
+    ("solo", "Тільки для однієї людини", True),
+    ("friends", "Ідеально підійде для однієї людини або пари", True),       # praise, not a condition
+    ("friends", "Розглядають пару, одну особу або двох дівчат", True),
+    ("couple", "Опалення індивідуальне, лише одна кімната", True),
+])
+def test_a_flat_for_one_person_in_other_words(who, text, welcome):
+    prefs = Prefs(rooms=[1], price_max=15000)
+    prefs.set_household(who)
+    assert (match.reject(base_ad(description=text), prefs) is None) == welcome

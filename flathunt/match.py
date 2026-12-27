@@ -21,7 +21,12 @@ OK_RENOVATION = ("житловий стан", "косметичний")
 # score instead of rejecting.
 STUDIO = ("студія", "студіо", "студийн", "відкрите планування")
 
-SOLO_ONLY = ("для однієї особи", "для 1 особи", "для одної особи")
+# "Для 1го працюючого чоловіка", "тільки для однієї людини", "розглянемо лише 1 особу"
+SOLO_ONLY = re.compile(r"\b(?:для|лише|тільки|виключно|розгля\w+)\s+(?:(?:для|лише|тільки|виключно)\s+)*"
+                       r"(?:1|одн\w+)[- ]?(?:го|ю|ї|єї)?\s+(?:\w+\s+)?"
+                       r"(?:особ|людин|дівчин|жін|чолов|хлоп|студент)")
+# "Ідеально підійде для однієї людини або пари" praises the flat and refuses nobody
+PRAISE = re.compile(r"(?:ідеальн|чудов|підійде|підходить|комфортн)[^.!?\n]*$")
 WOMEN_ONLY = ("тільки для дівчин", "тільки дівчатам", "для дівчини", "лише для дівчат")
 FAMILY_ONLY = ("тільки сімейні пари", "лише сімейні пари", "тільки сімейним",
                "лише сімейним", "сімейні пари з дітьми", "тільки для сім'ї",
@@ -84,6 +89,18 @@ def unfit(ad, cfg):
     return None
 
 
+def _invited(who, text, start, end):
+    return INVITED[who].search(text[max(0, start - NEARBY):end + NEARBY])
+
+
+def _for_one_only(who, text):
+    for one in SOLO_ONLY.finditer(text):
+        praise = one[0].startswith("для") and PRAISE.search(text[:one.start()])
+        if not praise and not _invited(who, text, *one.span()):
+            return True
+    return False
+
+
 def _wrong_tenant(ad, prefs):
     """The landlord wants somebody else. Such a listing only wastes a phone call."""
     text, who = f"{text_of(ad)} {(ad.get('restrictions') or '').lower()}", prefs.household
@@ -92,15 +109,17 @@ def _wrong_tenant(ad, prefs):
             return "single occupant only"
         if who == FRIENDS:
             who = SOLO                # each of them looks for a room of their own
+    if who != SOLO and _for_one_only(who, text):
+        return "single occupant only"
     for unwanted, phrases, reason in (
-            ((COUPLE, FAMILY, FRIENDS), SOLO_ONLY + WOMEN_ONLY, "single occupant only"),
+            ((COUPLE, FAMILY, FRIENDS), WOMEN_ONLY, "single occupant only"),
             ((SOLO, FRIENDS), FAMILY_ONLY, "families only"),
             ((FRIENDS, FAMILY), COUPLE_OR_SOLO, "couple or single person only")):
         if who not in unwanted:
             continue
         for phrase in phrases:
             at = text.find(phrase)
-            if at >= 0 and not INVITED[who].search(text[max(0, at - NEARBY):at + len(phrase) + NEARBY]):
+            if at >= 0 and not _invited(who, text, at, at + len(phrase)):
                 return reason
     return None
 
