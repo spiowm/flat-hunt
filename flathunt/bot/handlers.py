@@ -515,12 +515,14 @@ async def _buttons(query, ad, prefs, conn, cfg, user, data):
     if data.pos >= 0 and key not in _lists:         # the bot has been restarted
         _lists[key] = _build_list(data.what, conn, cfg, user, prefs)
     total = len(_lists.get(key, []))
-    try:
-        await query.message.edit_reply_markup(
-            reply_markup=screens.ad_buttons(dict(ad), prefs, liked, data.what, data.pos, total))
-    except TelegramBadRequest as exc:
-        if "not modified" not in exc.message:
-            raise
+    await _keyboard(query, screens.ad_buttons(dict(ad), prefs, liked, data.what, data.pos, total))
+
+
+async def _keyboard(query, buttons):
+    """Other buttons under the same card. The same ones again are no mistake, and neither
+    is a card that is gone: what was pressed has been done."""
+    with suppress(TelegramBadRequest):
+        await query.message.edit_reply_markup(reply_markup=buttons)
 
 
 async def _photos(query, ad):
@@ -553,7 +555,7 @@ async def act(query, callback_data, conn, cfg, user, prefs):
         with _first_tap(query) as first:
             return await (_photos(query, ad) if first else _answer(query))
     if do == "report":
-        await query.message.edit_reply_markup(reply_markup=screens.report_buttons(ad["id"], data.what, data.pos))
+        await _keyboard(query, screens.report_buttons(ad["id"], data.what, data.pos))
         return await _answer(query)
     if do in ("like", "unlike", "back"):
         if do != "back":
@@ -584,8 +586,9 @@ async def act(query, callback_data, conn, cfg, user, prefs):
             return
         text = f"🙈 Сховано: {cards.escape(ad['street'] or ad['title'] or cards.kind(ad))}, {cards.money(ad['price'])}"
         edit = query.message.edit_caption if query.message.photo else query.message.edit_text
-        await edit(**{"caption" if query.message.photo else "text": text},
-                   reply_markup=screens.hidden_buttons(ad["id"]))
+        with suppress(TelegramBadRequest):          # tapped twice, or the card is gone
+            await edit(**{"caption" if query.message.photo else "text": text},
+                       reply_markup=screens.hidden_buttons(ad["id"]))
 
 
 @router.my_chat_member(ChatMemberUpdatedFilter(member_status_changed=KICKED))

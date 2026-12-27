@@ -5,6 +5,7 @@ import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.methods import (
     AnswerCallbackQuery,
+    DeleteMessage,
     EditMessageMedia,
     EditMessageReplyMarkup,
     SendMediaGroup,
@@ -650,3 +651,37 @@ def test_a_failure_is_admitted_and_not_kept_silent(env, conn, monkeypatch, caplo
     assert "Щось пішло не так" in said
     assert "ZeroDivisionError" in caplog.text, "and the operator sees the reason"
     caplog.clear()
+
+
+def test_a_card_that_is_gone_from_the_chat_does_not_stop_the_paging(env, conn):
+    ready(conn)
+    flats(conn, 3)
+    gone = "Bad Request: message to edit not found"
+    env.on(DeleteMessage).raises(TelegramBadRequest, "Bad Request: message can't be deleted for everyone")
+    env.on(EditMessageReplyMarkup).raises(TelegramBadRequest, gone)
+
+    async def talk():
+        user = person(env)
+        await user.send(screens.FIND)
+        shown = handlers._lists[(1001, "f")][0]
+        await user.click(Act(do="like", ad=shown, what="f", pos=0).pack())
+        assert env.calls.last(AnswerCallbackQuery).text == "Збережено"
+        await user.click(Nav(what="f", pos=1).pack())
+
+    asyncio.run(talk())
+    assert len(store.viewed_ids(conn, 1001)) == 2
+
+
+def test_the_same_button_twice_is_not_a_failure(env, conn, cfg):
+    ready(conn)
+    flats(conn, 1)
+    env.on(AnswerCallbackQuery).returns(True)
+
+    async def talk():
+        await delivery.deliver(env.bot, conn, cfg)
+        card = env.chat(1001).messages[-1]
+        for do in ("report", "report", "back", "like", "like", "hide", "hide"):
+            await press(env, Act(do=do, ad="olx:0"), card)
+
+    asyncio.run(talk())             # the fixture looks for apologies
+    assert "Сховано" in env.chat(1001).messages[-1].text

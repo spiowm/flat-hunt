@@ -1,6 +1,7 @@
 """Getting cards to people: who gets what, when, and how it is sent."""
 import asyncio
 import logging
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -114,7 +115,8 @@ async def edit_card(message, ad, prefs, prices, *, liked=False, what="-", pos=-1
     try:
         await message.delete()
     except TelegramBadRequest:
-        await message.edit_reply_markup(reply_markup=None)
+        with suppress(TelegramBadRequest):          # too old to delete, or already gone
+            await message.edit_reply_markup(reply_markup=None)
     return sent
 
 
