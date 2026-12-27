@@ -2,16 +2,48 @@
 
 import pytest
 
-from flathunt import llm, room
+from flathunt import dedup, llm, room, store
 from flathunt.prefs import ROOM
 
-from .conftest import base_ad
+from .conftest import base_ad, put
 from .test_bot import env, flats, person, saved_prefs  # noqa: F401
 from .test_web import FILTERS, ask  # noqa: F401
 
 
 def a_room(**over):
     return base_ad(**({"rooms": ROOM, "price": 6000, "area": None} | over))
+
+
+# --------------------------------------------------------------------------
+# Duplicates
+# --------------------------------------------------------------------------
+
+SAME = {"price": 9000, "area": 20, "floor": 3, "street": "Зелена, 5", "photo_hash": "ff00ff00ff00ff00",
+        "url": "https://x/same", "user_created": "2026-11-01T10:00:00+02:00"}
+
+
+def test_a_room_is_never_a_copy_of_the_flat_it_is_in(conn):
+    put(conn, id="olx:flat", **SAME)
+    put(conn, id="olx:room", rooms=ROOM, **SAME)
+    assert dedup.sweep(conn) == (0, 0)
+
+
+def test_photos_shared_by_a_room_and_a_flat_are_not_stolen(conn):
+    put(conn, id="olx:flat", **SAME | {"url": "https://x/1", "street": "Наукова, 1"})
+    put(conn, id="olx:room", rooms=ROOM, **SAME)
+    dedup.sweep(conn)
+    assert not store.get_ad(conn, "olx:room")["risk_flags"]
+    # Two different rooms under one picture are judged as before
+    put(conn, id="olx:room2", rooms=ROOM, **SAME | {"url": "https://x/2", "price": 5000, "floor": 8})
+    dedup.sweep(conn)
+    assert dedup.STOLEN in store.get_ad(conn, "olx:room")["risk_flags"]
+    assert not store.get_ad(conn, "olx:flat")["risk_flags"]
+
+
+def test_two_listings_of_one_room_are_one(conn):
+    put(conn, id="olx:1", rooms=ROOM, **SAME)
+    put(conn, id="dimria:1", source="dimria", rooms=ROOM, **SAME | {"url": "https://y/1"})
+    assert dedup.sweep(conn)[0] == 1
 
 
 # --------------------------------------------------------------------------

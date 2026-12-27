@@ -37,13 +37,18 @@ class _Groups:
         self.parent[self.find(a)] = self.find(b)
 
 
+def _is_room(row):
+    """A room and the flat it is in have one address and the same photos, and are two different offers."""
+    return row["rooms"] == 0           # prefs.ROOM
+
+
 def _fingerprint(row):
     """Property key, robust to the source and small price differences."""
     street, _ = store.split_address(row["street"])
     if not street or not row["area"] or not row["price"]:
         return None
     # 500 UAH step: agencies round differently
-    return round(row["price"] / 500), round(row["area"]), row["floor"], street
+    return _is_room(row), round(row["price"] / 500), round(row["area"]), row["floor"], street
 
 
 def _same_place(a, b):
@@ -77,7 +82,8 @@ def _photo_clusters(rows):
         if not row["photo_hash"]:
             continue
         for cluster in clusters:
-            if photo.distance(row["photo_hash"], cluster[0]["photo_hash"]) <= photo.SAME:
+            if (_is_room(row) == _is_room(cluster[0])
+                    and photo.distance(row["photo_hash"], cluster[0]["photo_hash"]) <= photo.SAME):
                 cluster.append(row)
                 break
         else:
@@ -125,7 +131,7 @@ def sweep(conn):
     for row in rows:
         url, numbers = store.norm_url(row["url"]), _fingerprint(row)
         if url:
-            groups.join(row["id"], by_url.setdefault(url, row["id"]))
+            groups.join(row["id"], by_url.setdefault((_is_room(row), url), row["id"]))
         if numbers:
             twins = by_numbers.setdefault(numbers, [])
             for twin in twins:
