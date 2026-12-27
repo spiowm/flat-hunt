@@ -19,6 +19,13 @@ services:
       - "8080"
     volumes:
       - flat-hunt-data:/data
+    # Listings and photos come from strangers. The process keeps none of the powers of root
+    # and can write only to the volume. It is still called root, because the files in the
+    # volume of an earlier version belong to root
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
     logging:
       driver: json-file
       options:
