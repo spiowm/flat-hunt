@@ -18,10 +18,14 @@ import requests
 from . import store
 from .prefs import DISTRICTS
 
-# "вул. Городоцька", "по вулиці Зерова", "просп. Свободи", "пл. Ринок"
+# "вул. Городоцька", "по вулиці Зерова", "Просп. Свободи", "пл. Ринок". The name
+# stays on one line: the next one begins with "Здається" or "ЖК" just as capital
+WORD = r"[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'\-]+"
 STREET_RE = re.compile(
-    r"(?P<kind>вул(?:иц[іяею]|\.)?|просп(?:ект|\.)?|пр\.|площ[аі]|пл\.)\s*\.?\s*"
-    r"(?P<name>[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+(?:\s+[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’.\-]+)?)"
+    r"\b(?P<kind>(?i:вул(?:иц[іяею]|\.)?|просп(?:ект[іуа]?|\.)?|пр(?:-т|\.)|площ[аі]|пл\.))[ \t.]*(?:(?<=\.)\n\s*)?"
+    r"(?!(?i:проспект|площ[аі]|вул(?:иця|\.|\b)))"
+    r"(?:(?:[А-ЯІЇЄҐ]|Дж)\.[ \t]*)*"
+    rf"(?P<name>(?:(?:Гетьмана|Генерала|Академіка|Патріарха)[ \t]+)?{WORD}(?:[ \t]+{WORD})?)"
 )
 
 # "пр. Шевченка" is an avenue in the centre, while "вул. Шевченка" runs
@@ -83,19 +87,64 @@ def _names_city(display):
 # Titles in street names are abbreviated, and the regex stopped at the dot:
 # "вул.Кн.Ольги" gave the name "Кн". One such card was already sent out.
 ABBREV = {
-    "кн": "Княгині", "св": "Святого", "ген": "Генерала", "акад": "Академіка",
+    "кн": "Князя", "св": "Святого", "ген": "Генерала", "акад": "Академіка",
     "митр": "Митрополита", "проф": "Професора", "марш": "Маршала",
-    "кор": "Короля", "єп": "Єпископа",
+    "кор": "Короля", "єп": "Єпископа", "бр": "Братів", "тр": "Тракт",
 }
 ABBREV_RE = re.compile(r"\b(" + "|".join(ABBREV) + r")\.\s*", re.IGNORECASE)
+# The same street in the spellings people use
+SPELLING = (
+    (re.compile(r"[’ʼ`´]"), "'"),
+    (re.compile(r"\bкн\.\s*(?=ольг)", re.IGNORECASE), "Княгині "),
+    (re.compile(r"\bпід[ .]*голоск\w*", re.IGNORECASE), "Під Голоском"),
+    (re.compile(r"\bчервон\w+ калин\w*", re.IGNORECASE), "Червоної Калини"),
+    (re.compile(r"\bвул\.? площа ринок", re.IGNORECASE), "площа Ринок"),
+)
+# What is left of a name when the first word is shortened to a letter
+SHORTENED = {"Великого": "Володимира Великого", "УПА": "Героїв УПА", "Українки": "Лесі Українки"}
 
 # An initial at the end of the name is already the next street in a list:
 # "Кн.Ольги-Л. Кобилиці" is a corner of two streets, not one name.
 TRAILING_INITIAL = re.compile(r"[\s\-]+[А-ЯІЇЄҐ]\.?$")
+# These words are a whole name: "Городоцька-Ряшівська" is a corner, "Чорновола
+# Авалон" a housing estate. Together with the second word the geocoder knows neither
+WHOLE = re.compile(r"(?:(?:[сцз]ьк|чн|льн|зелен)(?:а|ій|ої)|[сц]ького|[єе]нк[ао]|ола)$", re.IGNORECASE)
+PAIRED = {"дорога", "світ", "давидовича"}
+# Capital letters after "вул." or after the name itself that name no street
+NOT_A_NAME = re.compile(
+    r"(?:жк|новобуд\w*|перша|центр\w*|львів|рясне|сихів|левандівка|автозавод|ближн\w+|район|площа|поверх|кухня"
+    r"|кімнат\w*|санвузол|квартир\w*|зда[мєч]\w*|оренд\w*|пропону\w+|неподалік|поруч|біля|всі|до|без|від|для|є|це|ваш"
+    r"|три|дві|новий|загальна|простор\w*|простір|затишн\w+|ціна|вартість|можливо|парк|\w+[сц]ьк(?:ий|а))",
+    re.IGNORECASE)
 
 
 def _expand(text):
+    for pattern, spelling in SPELLING:
+        text = pattern.sub(spelling, text)
     return ABBREV_RE.sub(lambda m: ABBREV[m.group(1).lower()] + " ", text)
+
+
+def _street_name(raw):
+    """The name without what stuck to it, or None when it is not a street."""
+    words = TRAILING_INITIAL.sub("", raw.strip(" -")).strip(" -").split()
+    while words and len(words[0]) < 3:
+        del words[0]                      # "Дж Вашингтона"
+    # An adjective is a street by itself, but next to a name it is another one
+    if not words or (NOT_A_NAME.fullmatch(words[0]) and not WHOLE.search(words[0])
+                     and words[-1].lower() not in PAIRED):
+        return None
+    name = []
+    for word in words:
+        head, _, tail = word.partition("-")
+        if name and word.lower() not in PAIRED and name[0] != "Тракт" and (
+                WHOLE.search(name[-1]) or NOT_A_NAME.fullmatch(word)
+                or (word.isupper() and word != "УПА" and not words[0].isupper())):
+            break
+        corner = tail and tail.lower() not in PAIRED and (WHOLE.search(head) or NOT_A_NAME.fullmatch(tail))
+        name.append(head if corner else word)
+        if corner:
+            break
+    return " ".join(w.capitalize() if w.isupper() and w != "УПА" else w for w in name)
 
 
 def _house(text, at):
@@ -109,12 +158,14 @@ def _house(text, at):
 def extract_street(title, description):
     """Return (name, house_number|None, confidence, kind)."""
     text = _expand(f"{title} . {description or ''}")
-    m = STREET_RE.search(text)
-    if m:
-        name = TRAILING_INITIAL.sub("", m.group("name").strip(" .,")).strip(" .,-")
-        return name or None, _house(text, m.end()), "вул", kind_of(m.group("kind"))
+    for m in STREET_RE.finditer(text):
+        name = _street_name(m.group("name"))
+        if name:
+            # After "Пасічна Личаківська" the number belongs to the other street
+            own = m.group("name").lower().endswith(name.split()[-1].lower())
+            house = _house(text, m.end()) if own else None
+            return SHORTENED.get(name, name), house, "вул", kind_of(m.group("kind"))
     return None, None, None, "вулиця"
-
 
 # Listings write the street in the locative case: "на Садовій",
 # "по Замарстинівській". The geocoder does not know these forms and returns
