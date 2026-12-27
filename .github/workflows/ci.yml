@@ -25,3 +25,11 @@ jobs:
       - run: uv run ruff check flathunt tests
       # Tests are offline: no network, tokens or API keys needed.
       - run: uv run pytest -q
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: docker build -t flat-hunt .
+      - run: docker run --rm --network none flat-hunt flat-hunt stats
