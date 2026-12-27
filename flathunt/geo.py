@@ -213,49 +213,44 @@ class Unavailable(Exception):
 
 
 def _ask_nominatim(query, cfg):
-    """Answers as (lat, lon, display name)."""
+    """Answers inside the city as (lat, lon, display name)."""
     _throttle(cfg)
+    a, b, c, d = LVIV_BBOX
     try:
+        # Without the box the first answer to "вулиця Стрийська, Львів" is a
+        # company in Stryi, and a hundred listings were left without a street
         r = requests.get(
             cfg["geo"]["nominatim_url"],
-            params={"format": "json", "limit": 1, "q": query},
+            params={"format": "json", "limit": 5, "viewbox": f"{c},{a},{d},{b}", "bounded": 1, "q": query},
             headers={"User-Agent": _user_agent(cfg)},
             timeout=20,
         )
         r.raise_for_status()
-        return [(float(i["lat"]), float(i["lon"]), i.get("display_name") or "") for i in r.json()]
+        found = [(float(i["lat"]), float(i["lon"]), i.get("display_name") or "") for i in r.json()]
     except Exception as exc:
         raise Unavailable(type(exc).__name__) from exc
+    return [f for f in found if in_lviv(f[0], f[1]) and _names_city(f[2])]
+
+
+def _search(conn, query, cfg):
+    """The first answer as (lat, lon, display name) or None, cached in the database."""
+    cached = store.geocache_get(conn, query)
+    if cached is None:
+        cached = next(iter(_ask_nominatim(query, cfg)), (None, None, None))
+        store.geocache_put(conn, query, *cached)
+        conn.commit()
+    return cached if cached[0] is not None else None
+
+
+def _query(kind, name, house=None):
+    # No country here: "Україна" in the query finds companies with it in the name
+    return f"{kind} {name}, " + (f"{house}, " if house else "") + CITY
 
 
 def geocode(conn, name, house, cfg, kind="вулиця"):
-    """Geocode a street via Nominatim, cached in the database."""
-    query = f"{kind} {name}"
-    if house:
-        query += f", {house}"
-    query += ", Львів, Україна"
-
-    cached = store.geocache_get(conn, query)
-    if cached is not None:
-        lat, lon, _ = cached
-        return (lat, lon) if lat is not None else None
-
-    data = _ask_nominatim(query, cfg)
-    if not data:
-        store.geocache_put(conn, query, None, None, None)
-        conn.commit()
-        return None
-
-    lat, lon, display = data[0]
-    if not in_lviv(lat, lon) or not _names_city(display):
-        store.geocache_put(conn, query, None, None, "поза Львовом: " + display)
-        conn.commit()
-        return None
-
-    store.geocache_put(conn, query, lat, lon, display)
-    conn.commit()
-    return (lat, lon)
-
+    """The point of a street or of a house on it, None when there is no such."""
+    found = _search(conn, _query(kind, name, house), cfg)
+    return found and found[:2]
 
 def district_conflict(conn, query, olx_district):
     """Nominatim sometimes picks the wrong house on a long street.
@@ -393,20 +388,8 @@ def district_point(conn, district, cfg):
     """
     if not district:
         return None
-    query = f"{district} район, Львів, Україна"
-    cached = store.geocache_get(conn, query)
-    if cached is not None:
-        return (cached[0], cached[1]) if cached[0] is not None else None
-
-    data = _ask_nominatim(query, cfg)
-    if not data:
-        store.geocache_put(conn, query, None, None, None)
-        conn.commit()
-        return None
-    lat, lon, display = data[0]
-    store.geocache_put(conn, query, lat, lon, display)
-    conn.commit()
-    return (lat, lon)
+    found = _search(conn, f"{district} район, {CITY}", cfg)
+    return found and found[:2]
 
 
 def locate(conn, ad, cfg):
@@ -476,8 +459,7 @@ def locate(conn, ad, cfg):
     # OpenStreetMap and OLX do not match, and central streets on the border
     # trigger false alarms. So a mismatch counts only when the point is also
     # far from the centre of the district the seller named.
-    q = f"{kind} {name}" + (f", {house}" if house else "") + ", Львів, Україна"
-    if point is not None and district_conflict(conn, q, ad.get("district")):
+    if point is not None and district_conflict(conn, _query(kind, name, house), ad.get("district")):
         centre = district_point(conn, ad.get("district"), cfg)
         if centre and haversine(*centre, *point) > DISTRICT_REACH_KM:
             ad["street_conf"] = "сумнівно"

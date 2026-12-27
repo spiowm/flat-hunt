@@ -18,6 +18,23 @@ class Answer:
         return self.payload
 
 
+def hit(lat, lon, name):
+    return {"lat": str(lat), "lon": str(lon), "display_name": f"{name}, Львів, Україна"}
+
+
+@pytest.fixture()
+def nominatim(monkeypatch):
+    """A geocoder that knows only what the test puts into it. Returns (known, asked)."""
+    known, asked = {}, []
+
+    def get(url, params=None, **kwargs):
+        asked.append(params)
+        return Answer(known.get(params["q"], []))
+
+    monkeypatch.setattr(geo.requests, "get", get)
+    return known, asked
+
+
 def street(title, description=""):
     return geo.extract_street(title, description)[:2]
 
@@ -103,6 +120,22 @@ def test_the_number_is_taken_from_a_later_mention():
 def test_kind_is_a_word_and_not_a_beginning(raw, kind):
     """"Плугова" was a square, and ten flats on it had no address."""
     assert geo.kind_of(raw) == kind
+
+
+# --------------------------------------------------------------------------
+# Finding the point
+# --------------------------------------------------------------------------
+
+def test_the_geocoder_is_asked_inside_the_city(conn, cfg, nominatim):
+    """The first answer to "вулиця Стрийська" was a company in Stryi."""
+    known, asked = nominatim
+    known["вулиця Стрийська, Львів"] = [
+        {"lat": "49.2561", "lon": "23.8505", "display_name": "ТзОВ Тексім-Україна, Стрий, Україна"},
+        hit(49.7867, 24.0162, "Стрийська вулиця")]
+    assert geo.geocode(conn, "Стрийська", None, cfg) == (49.7867, 24.0162)
+    assert asked[0]["bounded"] == 1 and "Україна" not in asked[0]["q"]
+    west, south, east, north = map(float, asked[0]["viewbox"].split(","))
+    assert west < 24.03 < east and south < 49.84 < north
 
 
 @pytest.mark.parametrize("payload", [{"error": "busy"}, ValueError("not json"), [{"lat": "x", "lon": "y"}], None])
