@@ -299,9 +299,15 @@ def norm_url(url):
 # Deduplication must not lose data: a copy from another source often knows
 # what the original does not. Measured on the live database: twenty-three
 # pairs out of thirty-four lost photo categories, two lost the phone.
-INHERIT = ("phone", "photo_rooms", "photo_url", "photo_urls", "commission", "utilities", "backup_power",
-           "pets", "kids", "deposit", "min_term", "user_created", "area", "floor", "total_floors",
-           "renovation", "heating", "blackout")
+INHERIT = ("photo_rooms", "photo_url", "photo_urls", "utilities", "backup_power", "pets", "kids",
+           "area", "floor", "total_floors", "renovation", "heating", "blackout")
+# These belong to whoever posted the listing. Between competing agencies they
+# would put "no commission" and a stranger's phone on somebody else's offer.
+INHERIT_FROM_SELF = ("phone", "commission", "deposit", "min_term", "user_created")
+
+
+def _same_seller(a, b):
+    return norm_url(a["url"]) == norm_url(b["url"]) or bool(a["user_id"] and a["user_id"] == b["user_id"])
 
 # Address precision in decreasing order: coordinates from the source itself
 # beat a guess at the middle of the street.
@@ -316,7 +322,8 @@ def merge_from_duplicate(conn, canonical_id, dup_id):
     if can is None or dup is None:
         return 0
 
-    updates = {f: dup[f] for f in INHERIT if dup[f] is not None and can[f] is None}
+    fields = INHERIT + INHERIT_FROM_SELF if _same_seller(can, dup) else INHERIT
+    updates = {f: dup[f] for f in fields if dup[f] is not None and can[f] is None}
 
     # Coordinates are taken only when the copy knows the address more precisely
     if dup["lat"] is not None and CONF_RANK.get(dup["street_conf"], 0) > CONF_RANK.get(can["street_conf"], 0):
