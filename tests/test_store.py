@@ -93,3 +93,15 @@ def test_listings_gone_for_months_are_forgotten_unless_somebody_cares(conn):
     left = {"saved", "hidden", "recent", "live"}
     for table, column in (("ads", "id"), ("price_history", "ad_id"), ("deliveries", "ad_id")):
         assert {r[0] for r in conn.execute(f"SELECT {column} FROM {table}")} == left
+
+
+def test_a_text_that_replaces_a_reference_is_parsed_again(conn):
+    """LUN descriptions used to be stored as "$66", and the model was paid for reading that."""
+    put(conn, id="lun:1", description="$66", llm_done=1, llm_tries=1)
+    put(conn, id="lun:2", description="Затишна квартира", llm_done=1)
+    put(conn, id="lun:1", description="$67")
+    assert store.get_ad(conn, "lun:1")["llm_done"] == 1, "still not a text"
+    for i in (1, 2):
+        put(conn, id=f"lun:{i}", description="Затишна квартира, є генератор")
+    assert (store.get_ad(conn, "lun:1")["llm_done"], store.get_ad(conn, "lun:1")["llm_tries"]) == (0, 0)
+    assert store.get_ad(conn, "lun:2")["llm_done"] == 1, "a seller who edits a word costs nothing"

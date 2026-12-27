@@ -153,6 +153,12 @@ CLEARABLE = {"unfit", "risk_level", "risk_flags", "dup_of", "price_drop",
              "source_group", "layout_status"}
 
 
+# What an older version stored instead of a long LUN description. The model has
+# not read such a listing, although it is marked as parsed. An ordinary edit does
+# not count: the model only fills the gaps, so paying again would change little
+REFERENCE = re.compile(r"\$[0-9a-f]+$")
+
+
 def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -240,8 +246,8 @@ def upsert(conn, ad):
     # the risk is gone, the duplicate came apart. There None must be written.
     present = [k for k in present if ad[k] is not None or k in CLEARABLE]
 
-    is_new = conn.execute("SELECT 1 FROM ads WHERE id = ?", (ad["id"],)).fetchone() is None
-    if is_new:
+    old = conn.execute("SELECT description FROM ads WHERE id = ?", (ad["id"],)).fetchone()
+    if old is None:
         cols = ["id", *present]
         marks = ", ".join("?" for _ in cols)
         conn.execute(
@@ -254,7 +260,10 @@ def upsert(conn, ad):
             f"UPDATE ads SET {sets}, last_seen = ? WHERE id = ?",
             [ad[k] for k in present] + [now(), ad["id"]],
         )
-    return is_new
+        text = ad.get("description")
+        if text and REFERENCE.match(old["description"] or "") and not REFERENCE.match(text):
+            conn.execute("UPDATE ads SET llm_done = 0, llm_tries = 0 WHERE id = ?", (ad["id"],))
+    return old is None
 
 
 MISS_LIMIT = 2
