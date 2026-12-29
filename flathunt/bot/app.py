@@ -16,8 +16,7 @@ from . import delivery, handlers, screens
 
 log = logging.getLogger(__name__)
 
-COMMANDS = {"find": "Підбірка під твої фільтри", "saved": "Обране", "settings": "Фільтри й сповіщення",
-            "pause": "Поставити на паузу або увімкнути", "help": "Як це працює", "delete": "Видалити мої дані"}
+COMMANDS = {"pause": "Поставити на паузу або увімкнути", "help": "Як це працює", "delete": "Видалити мої дані"}
 
 RECONNECT = 10          # seconds between attempts to reach Telegram at the start
 # For each of the three things that may still be busy at a stop: Docker kills after ten seconds

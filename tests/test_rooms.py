@@ -1,18 +1,16 @@
 """A room is a flat with zero rooms, and zero is an answer, not a missing value."""
-import asyncio
 import json
 import types
 
 import pytest
 
 from flathunt import budget, dedup, dimria, layout, llm, market, match, olx, pipeline, room, store
-from flathunt.bot import cards, delivery, screens
-from flathunt.bot.screens import ONBOARDING, Go, Pick
+from flathunt.bot import cards, delivery
 from flathunt.found import Found
 from flathunt.prefs import COUPLE, FRIENDS, ROOM, Prefs
 
 from .conftest import base_ad, put
-from .test_bot import env, flats, person, saved_prefs  # noqa: F401
+from .test_bot import flats
 from .test_web import FILTERS, ask  # noqa: F401
 
 
@@ -252,28 +250,6 @@ def test_model_reads_that_utilities_are_in_the_price():
     ([1], 3, "3 квартири"), ([ROOM], 1, "1 кімната"), ([ROOM], 5, "5 кімнат"), ([ROOM, 1], 2, "2 варіанти")])
 def test_the_count_is_called_by_what_was_chosen(rooms, n, words):
     assert cards.flats(n, rooms) == words
-
-
-def test_budget_buttons_of_a_room_are_all_different():
-    for table in ({}, {(ROOM, None): 5500}):
-        presets = screens.budget_presets(Prefs(rooms=[ROOM]), table)
-        assert len(set(presets)) == len(presets) and presets[0] >= 2500
-
-
-def test_a_room_is_chosen_in_the_chat(env, conn):  # noqa: F811
-    flats(conn, 2)
-    flats(conn, 1, id="olx:room", rooms=ROOM, price=6000, url="https://x/room")
-
-    async def talk():
-        user = person(env)
-        await user.send("/start")
-        await user.click(Go(to="rooms", flow=ONBOARDING).pack())
-        await user.click(Pick(step="rooms", value="0", flow=ONBOARDING).pack())
-        await user.click(Go(to="budget", flow=ONBOARDING).pack())
-        await user.send("7000")
-    asyncio.run(talk())
-    assert saved_prefs(conn).rooms == [ROOM]
-    assert "кімната" in screens.summary(saved_prefs(conn))
 
 
 def test_only_those_who_look_for_a_room_get_one(conn, cfg):

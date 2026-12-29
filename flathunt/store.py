@@ -87,7 +87,6 @@ CREATE TABLE IF NOT EXISTS users (
     username    TEXT,
     prefs       TEXT NOT NULL,
     state       TEXT NOT NULL DEFAULT 'new',   -- new, active, paused, blocked, banned
-    awaiting    TEXT,                          -- which typed answer is expected
     created     TEXT,
     seen        TEXT,
     last_digest TEXT
@@ -487,7 +486,7 @@ def save_prefs(conn, chat_id, prefs):
 
 
 def set_user(conn, chat_id, **values):
-    allowed = {"state", "awaiting", "last_digest"}
+    allowed = {"state", "last_digest"}
     if not values or set(values) - allowed:
         raise ValueError(f"unexpected user fields: {set(values) - allowed}")
     sets = ", ".join(f"{k} = ?" for k in values)

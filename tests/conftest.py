@@ -25,7 +25,7 @@ def rates(monkeypatch):
 def cfg():
     """The shipped configuration without secrets and without waiting."""
     cfg = yaml.safe_load((settings.ROOT / "config.yaml").read_text(encoding="utf-8"))
-    cfg["bot"] |= {"token": "42:TEST", "admin_id": "1", "webapp_url": ""}
+    cfg["bot"] |= {"token": "42:TEST", "admin_id": "1", "webapp_url": "https://app.test"}
     cfg["geo"] |= {"min_interval": 0, "contact": "", "nominatim_url": "http://localhost.invalid"}
     cfg["llm"] |= {"gemini_key": "", "model": "test"}
     cfg["collector"]["delay"] = 0

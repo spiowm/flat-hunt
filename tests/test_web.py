@@ -269,6 +269,21 @@ def test_long_answers_are_compressed_and_a_repeated_visit_stays_empty(conn, cfg)
     asyncio.run(go())
 
 
+def test_what_is_on_the_market_when_the_filters_are_saved_is_not_news(ask, conn, cfg):
+    """Forty notifications in the first minute is how a bot gets muted."""
+    def due():
+        user = store.get_user(conn, 1001)
+        return [ad["id"] for ad in delivery.fresh_for(conn, cfg, user, web.Prefs.loads(user["prefs"]))]
+
+    put(conn, id="olx:1")
+    put(conn, id="olx:3", rooms=3)
+    ask(("POST", "/api/prefs", FILTERS))
+    assert due() == []
+    put(conn, id="olx:2", street="Наукова, 7")
+    ask(("POST", "/api/prefs", FILTERS | {"rooms": [1, 3]}))
+    assert due() == ["olx:2"], "a new size brings no old flats, and what was due stays"
+
+
 def test_saving_the_filters_does_not_cancel_what_was_due(ask, conn, cfg):
     ask(("POST", "/api/prefs", FILTERS))
     put(conn, id="olx:1")

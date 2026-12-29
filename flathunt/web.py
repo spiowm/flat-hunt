@@ -15,7 +15,7 @@ from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
 from . import geo, market, store
-from .bot import cards, delivery, handlers, screens
+from .bot import cards, delivery, handlers
 from .match import EXACT, payers_of
 from .prefs import DISTRICTS, Prefs
 
@@ -36,6 +36,10 @@ CHECKED_FOR = 600                    # seconds an answer of the site is good for
 PATIENCE = 5                         # seconds a person waits for that answer
 # The pool of threads may be as small as five, and the static files need it too
 THREADS = 3
+
+# Public places most people measure their way to
+PLACES = (("Львівська політехніка", 49.8355, 24.0149), ("ЛНУ ім. Франка", 49.8403, 24.0222),
+          ("Площа Ринок", 49.8419, 24.0324), ("Залізничний вокзал", 49.8398, 23.9940))
 
 CONN, CFG = web.AppKey("conn", object), web.AppKey("cfg", dict)
 PACE, PRICES = web.AppKey("pace", dict), web.AppKey("prices", dict)
@@ -198,7 +202,7 @@ async def me(request):
         "prefs": json.loads(prefs.dumps()), "ready": prefs.ready, "state": user["state"],
         "saved": len(store.favourites(conn, user["chat_id"])),
         "districts": DISTRICTS,
-        "places": [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in screens.PLACES.values()],
+        "places": [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in PLACES],
         "medians": {str(rooms): price for (rooms, district), price in rent.items() if district is None},
     })
 
@@ -207,6 +211,12 @@ async def count(request):
     """How many flats fit filters that are not saved yet: the number on the button."""
     prefs = await _filters(request)
     return web.json_response({"count": len(_shown(request, prefs))})
+
+
+def _shape(prefs):
+    """Filters without anything personal: no place name and no coordinates."""
+    return {"rooms": prefs.rooms, "price_max": prefs.price_max, "household": prefs.household,
+            "has_place": prefs.has_place, "max_walk": prefs.max_walk}
 
 
 async def save(request):
@@ -218,11 +228,11 @@ async def save(request):
     was = request[USER]["state"]
     first = was == "new"
     if was in ("new", "blocked"):
-        store.set_user(conn, chat_id, state="active", awaiting=None)
+        store.set_user(conn, chat_id, state="active")
     delivery.remember_backlog(conn, cfg, chat_id, prefs, request[PREFS] if was == "active" else None)
     found = len(_shown(request, prefs))
     store.log_event(conn, chat_id, "onboarded" if first else "filters", found=found, app=True,
-                    **handlers._shape(prefs))
+                    **_shape(prefs))
     return web.json_response({"count": found})
 
 

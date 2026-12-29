@@ -29,7 +29,7 @@
 - **Scam warnings.** New seller accounts, one photo for several flats, prepayment requests, impossible prices, and reports from other users.
 - **Notifications on your terms.** At once or once a day, all or only the best, quiet at night, pause with one button. A saved flat reports a price drop or its disappearance.
 
-The bot speaks Ukrainian. Everything works in the chat too, for those whose Telegram cannot open the Mini App.
+The bot speaks Ukrainian. The chat only brings news: a card can be saved or hidden right there, and the filters, the list and the map are in the Mini App.
 
 ### Where it comes from
 
@@ -101,7 +101,7 @@ The problems that were not obvious up front and how they were solved.
 
 **Signing up must not bring forty messages.** Whatever is on the market when filters are saved goes to the list, and only later arrivals are pushed.
 
-There are 655 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
+There are 609 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
 
 ## Sources
 

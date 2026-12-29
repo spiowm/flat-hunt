@@ -183,15 +183,14 @@ def _clip(items, limit):
     return out
 
 
-def card(ad, prefs, prices=None, note=None):
-    """The whole card. `note` is a line above it: "Нова", "Ціна впала"."""
+def card(ad, prefs, prices=None):
+    """The whole card."""
     rooms = ad.get("rooms")
     head = ROOMS_WORD.get(rooms, f"{rooms}-кімнатна" if rooms else "Квартира")
     where = ad.get("street") or (f"{ad['district']} район" if ad.get("district") else "адреси немає")
     if ad.get("street") and ad.get("district") and ad.get("street_conf") != "район":
         where += f", {ad['district']} район"
-    lines = [f"<b>{note}</b>"] if note else []
-    lines += [f"🏠 <b>{escape(head)}</b> · {escape(str(where))}", ""]
+    lines = [f"🏠 <b>{escape(head)}</b> · {escape(str(where))}", ""]
 
     lines.append(f"<b>{money(ad['price'])}</b>")
     payers = payers_of(ad, prefs)

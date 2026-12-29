@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from flathunt import dimria, geo, llm, match, pipeline, risk, store
-from flathunt.bot import screens
 from flathunt.market import Market, versus
 from flathunt.prefs import FAMILY, FRIENDS, SOLO, Prefs
 
@@ -139,12 +138,6 @@ def test_estimate_filters_softer_than_a_route(cfg):
     assert geo.estimate_walk(lat, 24.0149, 49.8355, 24.0149) > 30
     assert match.rank([ad], prefs, cfg)
     assert not match.rank([ad], prefs, cfg, {"olx:1": 33}), "the route is exact, so is the limit"
-
-
-def test_budget_buttons_follow_the_market():
-    prefs = Prefs(rooms=[1])
-    assert screens.budget_presets(prefs, {(1, None): 26000}) == [13000, 17000, 21000, 26000, 31000, 39000]
-    assert screens.budget_presets(prefs, {}) == screens.budget_presets(prefs)
 
 
 def test_comparison_with_the_district_and_with_the_city():

@@ -1,7 +1,6 @@
 """Getting cards to people: who gets what, when, and how it is sent."""
 import asyncio
 import logging
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -11,7 +10,6 @@ from aiogram.exceptions import (
     TelegramForbiddenError,
     TelegramRetryAfter,
 )
-from aiogram.types import InputMediaPhoto
 
 from .. import alive, geo, market, match, store
 from ..prefs import DAILY, Prefs
@@ -36,7 +34,7 @@ def market_now(conn):
 def matches(conn, cfg, prefs):
     """Everything that fits right now, best first, with routed times where known."""
     # `rank` decides, but the price and the rooms leave a fraction of the market, and
-    # only that is worth looking up the walks for: every press of a button waits here
+    # only that is worth looking up the walks for: every answer of the web app waits here
     low, high, rooms = prefs.price_min or 0, prefs.price_max or float("inf"), prefs.rooms
     rows = [row for row in store.live_ads(conn)
             if row["price"] and low <= row["price"] <= high
@@ -90,39 +88,16 @@ async def verify(ad_id, cfg, prefs):
     return await asyncio.to_thread(_verify, ad_id, cfg, prefs)
 
 
-async def send_card(bot, chat_id, ad, prefs, prices, *, liked=False, note=None, what="-", pos=-1, total=0):
+async def send_card(bot, chat_id, ad, prefs, prices):
     """A photo with a caption, or plain text when the photo does not load."""
-    text = cards.card(ad, prefs, prices, note)
-    keyboard = screens.ad_buttons(ad, prefs, liked, what, pos, total)
+    text = cards.card(ad, prefs, prices)
+    keyboard = screens.ad_buttons(ad, prefs)
     if ad.get("photo_url"):
         try:
             return await bot.send_photo(chat_id, ad["photo_url"], caption=text, reply_markup=keyboard)
         except TelegramBadRequest as exc:
             log.info("photo of %s refused: %s", ad["id"], exc.message)
     return await bot.send_message(chat_id, text, reply_markup=keyboard)
-
-
-async def edit_card(message, ad, prefs, prices, *, liked=False, note=None, what="-", pos=-1, total=0):
-    """Replace the listing inside an existing message."""
-    text = cards.card(ad, prefs, prices, note)
-    keyboard = screens.ad_buttons(ad, prefs, liked, what, pos, total)
-    if message.photo and ad.get("photo_url"):
-        try:
-            media = InputMediaPhoto(media=ad["photo_url"], caption=text, parse_mode="HTML")
-            return await message.edit_media(media, reply_markup=keyboard)
-        except TelegramBadRequest as exc:
-            if "not modified" in exc.message:
-                return message
-            log.info("photo of %s refused: %s", ad["id"], exc.message)
-    # A message cannot turn from a photo into a text or back, so it is replaced
-    sent = await send_card(message.bot, message.chat.id, ad, prefs, prices,
-                           liked=liked, note=note, what=what, pos=pos, total=total)
-    try:
-        await message.delete()
-    except TelegramBadRequest:
-        with suppress(TelegramBadRequest):          # too old to delete, or already gone
-            await message.edit_reply_markup(reply_markup=None)
-    return sent
 
 
 def quiet_now(prefs, now=None):
@@ -234,8 +209,7 @@ async def _notify(bot, conn, cfg, user, prices):
         await asyncio.sleep(PAUSE)
     if left and sent and _unchanged(conn, user):
         text = f"І ще {cards.flats(len(left), prefs.rooms)} під твої фільтри."
-        show = screens.markup([[screens._button("Показати", screens.Go(to="find"))]])
-        await _sent(conn, chat_id, partial(bot.send_message, chat_id, text, reply_markup=show),
+        await _sent(conn, chat_id, partial(bot.send_message, chat_id, text, reply_markup=screens.search_buttons()),
                     partial(store.mark_sent, conn, chat_id, [ad["id"] for ad in left], "backlog"))
     if daily:
         # After sending: what is out is noted card by card, so a digest that broke
