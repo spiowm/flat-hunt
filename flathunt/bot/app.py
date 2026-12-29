@@ -93,9 +93,8 @@ async def introduce(bot, cfg):
         try:
             await bot.me()
             await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS.items()])
-            if url:
-                await bot.set_chat_menu_button(
-                    menu_button=MenuButtonWebApp(text="Пошук", web_app=WebAppInfo(url=url + "/")))
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(text="Пошук", web_app=WebAppInfo(url=url + "/")))
             return
         except (TelegramNetworkError, TelegramServerError, TelegramRetryAfter) as exc:
             log.warning("telegram is out of reach, trying again: %s", exc)

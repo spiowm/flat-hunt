@@ -101,7 +101,7 @@ The problems that were not obvious up front and how they were solved.
 
 **Signing up must not bring forty messages.** Whatever is on the market when filters are saved goes to the list, and only later arrivals are pushed.
 
-There are 609 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
+There are 611 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
 
 ## Sources
 
@@ -114,10 +114,10 @@ There are 609 tests, all offline. Conversations run against the fake Telegram fr
 
 ## Setup
 
-Python 3.12+ and [uv](https://docs.astral.sh/uv/). Only `TELEGRAM_TOKEN` is required; every variable is explained in [`.env.example`](.env.example).
+Python 3.12+ and [uv](https://docs.astral.sh/uv/). `TELEGRAM_TOKEN` and `WEBAPP_URL` are required to run the bot; every variable is explained in [`.env.example`](.env.example).
 
 ```bash
-cp .env.example .env            # the token from @BotFather
+cp .env.example .env            # the token from @BotFather and the address
 uv sync
 uv run flat-hunt collect        # one pass, nothing is sent to anybody
 uv run flat-hunt run            # the bot, the web app and the collector
@@ -126,7 +126,7 @@ uv run flat-hunt stats          # people, listings and sources in numbers
 
 The first pass takes a few minutes, and addresses are geocoded over the next hour, the newest first.
 
-Telegram opens Mini Apps only over HTTPS, so set `WEBAPP_URL` to a public address that leads to port 8080. Without it the bot asks its questions in the chat. For a server there is a `docker compose` file: one container, one volume with the database and logs, a health check that fails when the collector stops.
+Telegram opens Mini Apps only over HTTPS, so set `WEBAPP_URL` to a public address that leads to port 8080. For a server there is a `docker compose` file: one container, one volume with the database and logs, a health check that fails when the collector stops.
 
 What people look for is stored in the database. [`config.yaml`](config.yaml) is for the operator: sources, intervals, junk words, spending limits.
 

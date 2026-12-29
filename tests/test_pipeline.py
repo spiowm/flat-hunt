@@ -160,6 +160,13 @@ def test_a_secret_never_reaches_the_log(env, tmp_path):
     assert "has been suspended" in text and "getMe" in text and "Secret" not in text
 
 
+@pytest.mark.parametrize("missing", ["TELEGRAM_TOKEN", "WEBAPP_URL"])
+def test_the_bot_says_what_it_cannot_start_without(env, missing):
+    env |= {"FLAT_HUNT_ENV": "missing", "TELEGRAM_TOKEN": "42:TEST", "WEBAPP_URL": "https://app.test", missing: ""}
+    with pytest.raises(SystemExit, match=missing):
+        cli.cmd_run(None)
+
+
 @pytest.mark.parametrize("value", [None, ""])
 def test_settings_without_a_file_and_with_empty_variables(env, value):
     if value is not None:

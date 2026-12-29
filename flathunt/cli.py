@@ -12,6 +12,8 @@ def cmd_run(args):
     cfg = settings.load()
     if not cfg["bot"]["token"]:
         raise SystemExit("TELEGRAM_TOKEN is not set, see .env.example")
+    if not cfg["bot"]["webapp_url"]:           # the filters are set nowhere else
+        raise SystemExit("WEBAPP_URL is not set, see .env.example")
     from .bot import app
     asyncio.run(app.serve(cfg, collect=not args.no_collect))
 
