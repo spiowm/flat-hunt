@@ -187,7 +187,10 @@ async def start(message, conn, cfg, user, prefs):
             store.set_user(conn, user["chat_id"], state="new")
         user = store.get_user(conn, user["chat_id"])
     if prefs.ready and user["state"] != "new":
-        await message.answer("Знову вітаю! Фільтри збережено.", reply_markup=screens.main_menu())
+        # A pause may be deliberate, so coming back does not end it, but nobody should
+        # wait for messages that will not come
+        paused = ", але сповіщення на паузі" if user["state"] == "paused" else ""
+        await message.answer(f"Знову вітаю! Фільтри збережено{paused}.", reply_markup=screens.main_menu())
         return await _show(message, "settings", EDITING, conn, cfg, user, prefs)
     button = screens.open_app("Налаштувати пошук", "#filters")
     if button:
@@ -250,7 +253,8 @@ async def go(query, callback_data, conn, cfg, user, prefs):
         store.log_event(conn, chat_id, "found_home")
         await _put(
             query, "🎉 Вітаю з новим житлом! Сповіщення вимкнено, фільтри й обране збережено.\n\n"
-            "Стане в пригоді знову: /start. Видалити всі дані: /delete.")
+            "Шукатимеш знову, увімкни їх кнопкою нижче. Видалити всі дані: /delete.",
+            screens.markup([[screens.resume_button()]]))
         return await _answer(query)
     if to == "erase":
         store.forget_user(conn, chat_id)

@@ -10,6 +10,7 @@ from aiogram.methods import (
     DeleteMessage,
     EditMessageMedia,
     EditMessageReplyMarkup,
+    EditMessageText,
     SendChatAction,
     SendLocation,
     SendMediaGroup,
@@ -175,6 +176,41 @@ def test_a_pause_and_a_block_stop_the_cards(env, conn, cfg):
 
     asyncio.run(talk())
     assert "на паузі" in last_text(env)
+
+
+def test_a_found_home_pressed_by_mistake_is_easy_to_take_back(env, conn, cfg):
+    """The message used to promise that /start brings the notifications back. It did
+    not, nothing said so, and the first person of the bot waited two days in silence."""
+    ready(conn)
+    flats(conn, 2)
+    resume = Go(to="resume").pack()
+
+    def buttons(message):
+        return [b.callback_data for row in message.reply_markup.inline_keyboard for b in row]
+
+    async def talk():
+        user = person(env)
+        await user.send("/settings")
+        await user.click(Go(to="found").pack())
+        assert store.get_user(conn, 1001)["state"] == "paused"
+        assert resume in buttons(env.calls.all(EditMessageText)[-1])
+
+        await user.send("/start")
+        greeting, filters = env.calls.all(SendMessage)[-2:]
+        assert "на паузі" in greeting.text
+        assert filters.text.startswith("<b>Сповіщення на паузі</b>")
+        assert buttons(filters)[0] == resume
+        assert store.get_user(conn, 1001)["state"] == "paused"
+
+        await user.click(resume)
+        assert store.get_user(conn, 1001)["state"] == "active"
+        assert resume not in buttons(env.calls.all(EditMessageText)[-1])
+        # What was on the market already is in the list, only what comes later is news
+        assert await delivery.deliver(env.bot, conn, cfg) == 0
+        put(conn, id="olx:new", price=9000, street="Нова, 1", url="https://x/new", misses=0)
+        assert await delivery.deliver(env.bot, conn, cfg) == 1
+
+    asyncio.run(talk())
 
 
 def test_blocked_user_does_not_break_the_round_for_others(env, conn, cfg):

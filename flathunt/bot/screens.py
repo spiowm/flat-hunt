@@ -289,10 +289,15 @@ def alerts(prefs, flow, count=None):
     return text, rows + _footer("alerts", EDITING)
 
 
+def resume_button():
+    return _button("Увімкнути сповіщення", Go(to="resume"))
+
+
 def settings(prefs, state, count):
+    paused = state == "paused"
     text = f"<b>Твої фільтри</b>\n\n{summary(prefs)}\n\nЗараз підходить: <b>{flats(count, prefs.rooms)}</b>"
-    if state == "paused":
-        text += "\n\nСповіщення на паузі."
+    if paused:
+        text = f"<b>Сповіщення на паузі</b>, про нові оголошення не пишу.\n\n{text}"
 
     def go(label, to):
         return _button(label, Go(to=to))
@@ -300,12 +305,13 @@ def settings(prefs, state, count):
     rows = [[go("Хто житиме", "who"), go("Кімнати", "rooms")],
             [go("Бюджет", "budget"), go("Місце", "place")],
             [go("Райони", "districts"), go("Умови", "extras")],
-            [go("Сповіщення", "alerts"),
-             go("Увімкнути" if state == "paused" else "Пауза", "resume" if state == "paused" else "pause")],
+            [go("Сповіщення", "alerts")] + ([] if paused else [go("Пауза", "pause")]),
             [go("Житло знайдено", "found")],
             [go("Показати " + re.sub("а$", "у", flats(count, prefs.rooms)), "find")] if count else []]
     if prefs.has_place:
         rows[1].append(go("Час пішки", "walk"))
+    if paused:
+        rows.insert(0, [resume_button()])
     return text, [r for r in rows if r]
 
 
