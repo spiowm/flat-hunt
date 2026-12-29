@@ -12,6 +12,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
 </p>
 
+<p align="center"><b><a href="https://t.me/flat_hunt_ua_bot">Open the bot in Telegram</a></b></p>
+
 <p align="center"><a href="#what-it-does">What it does</a> · <a href="#how-it-works">How it works</a> · <a href="#llm-step">LLM step</a> · <a href="#engineering-notes">Engineering notes</a> · <a href="#setup">Setup</a></p>
 
 ## What it does
@@ -99,7 +101,7 @@ The problems that were not obvious up front and how they were solved.
 
 **Signing up must not bring forty messages.** Whatever is on the market when filters are saved goes to the list, and only later arrivals are pushed.
 
-There are 654 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
+There are 655 tests, all offline. Conversations run against the fake Telegram from `aiogram.test`. [`tests/`](tests)
 
 ## Sources
 
