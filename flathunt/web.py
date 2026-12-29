@@ -335,14 +335,15 @@ async def place(request):
 
 
 async def state(request):
-    value = (await _body(request)).get("state")
+    body = await _body(request)
+    value, found = body.get("state"), body.get("found") is True
     if value not in ("active", "paused") or not request[PREFS].ready:
         raise ValueError("state")
     conn, chat_id = request.app[CONN], request[USER]["chat_id"]
     if value == "active" and request[USER]["state"] != "active":      # otherwise it cancels what is due
         delivery.remember_backlog(conn, request.app[CFG], chat_id, request[PREFS])
     store.set_user(conn, chat_id, state=value)
-    store.log_event(conn, chat_id, "resume" if value == "active" else "pause", where="app")
+    store.log_event(conn, chat_id, "resume" if value == "active" else "found_home" if found else "pause", where="app")
     return web.json_response({"state": value})
 
 

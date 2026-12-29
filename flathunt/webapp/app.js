@@ -859,15 +859,26 @@ function buildFilters() {
   const more = when(() => draft.household === 'friends', h('div', {}, h('p', { class: 'hint', style: 'margin-top:12px' }, 'Скільки вас буде?'),
     chips({ name: 'people', label: 'Скільки вас буде', cols: 4, options: [2, 3, 4, 5].map((n) => [n, String(n)]), on: (n) => draft.people === n, pick: (people) => change({ people }) })));
 
-  const pause = toggle('Пауза, нічого не надсилати', () => me.state === 'paused', async (paused, input) => {
-    input.disabled = true;
+  const setState = async (body, words, control) => {
+    control.disabled = true;
     try {
-      me.state = (await api('/state', { body: { state: paused ? 'paused' : 'active' } })).state;
-      toast(paused ? 'Бот нічого не надсилатиме, доки не знімеш паузу.' : 'Сповіщення знову приходитимуть.');
+      me.state = (await api('/state', { body })).state;
+      toast(words);
     } catch (error) { fail(error); }
-    input.disabled = false;
+    control.disabled = false;
     syncForm();
-  });
+  };
+  const pause = toggle('Пауза, нічого не надсилати', () => me.state === 'paused', (paused, input) => setState(
+    { state: paused ? 'paused' : 'active' },
+    paused ? 'Бот нічого не надсилатиме, доки не знімеш паузу.' : 'Сповіщення знову приходитимуть.', input));
+  // It silences the bot for good, so one stray tap must not be enough
+  const settled = button('Житло знайдено', () => openSheet('Житло знайдено?',
+    h('p', {}, 'Бот перестане писати про нові оголошення. Фільтри й обране збережуться.'),
+    button('Так, вимкнути сповіщення', () => {
+      sheet.close();
+      setState({ state: 'paused', found: true }, 'Вітаю з новим житлом. Сповіщення вимкнено, повернути їх можна тут само.', settled);
+    }, 'btn main'),
+    button('Ні, шукаю далі', () => sheet.close())), 'btn full below');
 
   $('#filters').append(
     scroller('Фільтри', h('div', { class: 'page' },
@@ -915,7 +926,8 @@ function buildFilters() {
         chips({ name: 'quality', label: 'Які надсилати', cols: 3, options: [['all', 'Усі'], ['good', 'Хороші'], ['top', 'Найкращі']], on: (q) => draft.quality === q, pick: (quality) => change({ quality }) }),
         chips({ name: 'schedule', label: 'Коли надсилати', cols: 2, options: [['instant', 'Одразу'], ['daily', 'Раз на день, о 19:00']], on: (s) => draft.schedule === s, pick: (schedule) => change({ schedule }) }),
         toggle('Тихо з 22 до 8', () => draft.quiet, (quiet) => change({ quiet })),
-        when(() => me.ready, pause)))),
+        when(() => me.ready, pause),
+        when(() => me.ready && me.state !== 'paused', settled)))),
     h('div', { class: 'bar' }, h('div', {}, apply)));
   syncs.push(() => document.body.classList.toggle('new', !me.ready));
 }

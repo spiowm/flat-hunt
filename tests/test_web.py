@@ -286,6 +286,15 @@ def test_only_a_real_end_of_the_pause_forgets_what_was_due(ask, conn, cfg, befor
     assert [ad["id"] for ad in delivery.fresh_for(conn, cfg, user, web.Prefs.loads(user["prefs"]))] == due
 
 
+@pytest.mark.parametrize(("body", "action"), [
+    ({"state": "paused", "found": True}, "found_home"), ({"state": "paused"}, "pause"),
+    ({"state": "active", "found": True}, "resume")])
+def test_a_found_home_is_a_pause_that_is_counted_apart(ask, conn, body, action):
+    ask(("POST", "/api/prefs", FILTERS), ("POST", "/api/state", body))
+    assert store.get_user(conn, 1001)["state"] == body["state"]
+    assert conn.execute("SELECT action FROM events ORDER BY rowid DESC").fetchone()["action"] == action
+
+
 def post(conn, cfg, path, body, kind="application/json"):
     """Send bytes as they are, for the bodies that no client would make."""
     async def go():
